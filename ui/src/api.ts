@@ -77,6 +77,7 @@ export interface ActiveDevice {
 }
 
 export type { PrereqItem } from "./requirements";
+import type { FriendsList, GameInvite, Inbox } from "./friends";
 import type { PrereqItem } from "./requirements";
 
 export interface PrereqProgress {
@@ -197,7 +198,18 @@ export const api = {
   resolveSaveLocation: (raw: string) => invoke<string>("resolve_save_location", { raw }),
   pause: (gameId: string) => invoke<void>("pause_job", { gameId }),
   forget: (gameId: string) => invoke<void>("forget_install", { gameId }),
-  launch: (gameId: string, title?: string) => invoke<void>("launch_game", { gameId, title: title ?? null }),
+  launch: (gameId: string, title?: string, join?: { invite_id: string; ticket: string | null }) =>
+    invoke<void>("launch_game", { gameId, title: title ?? null, join: join ?? null }),
+  // Friends and multiplayer invites (src-tauri/src/social.rs)
+  socialFriends: (gameId: string | null) => invoke<FriendsList>("social_friends", { gameId }),
+  socialInbox: () => invoke<Inbox>("social_inbox"),
+  socialPresence: (online: boolean) => invoke<unknown>("social_presence", { online }),
+  socialFriendRequest: (username: string) => invoke<{ state: string }>("social_friend_request", { username }),
+  socialFriendRequestAction: (id: string, action: "accept" | "decline") => invoke<unknown>("social_friend_request_action", { id, action }),
+  socialRemoveFriend: (userId: string) => invoke<unknown>("social_remove_friend", { userId }),
+  socialBlock: (userId: string) => invoke<unknown>("social_block", { userId }),
+  socialInvite: (userId: string, gameId: string) => invoke<{ invite: GameInvite }>("social_invite", { userId, gameId }),
+  socialInviteAction: (id: string, action: "accept" | "decline" | "cancel") => invoke<{ invite: GameInvite }>("social_invite_action", { id, action }),
   deactivateDevice: (activationId: string) => invoke<void>("deactivate_device", { activationId }),
   changelog: (gameId: string) => invoke<{ game_id: string; entries: ChangelogEntry[] }>("game_changelog", { gameId }),
   setBranch: (gameId: string, branch: "live" | "beta") => invoke<void>("set_branch", { gameId, branch }),

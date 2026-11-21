@@ -164,6 +164,19 @@ pub fn launch_with_env(
     api_base: &str,
     extra_env: &[(&str, &str)],
 ) -> anyhow::Result<std::process::Child> {
+    launch_with_env_args(root, m, session_token, api_base, extra_env, &[])
+}
+
+/// [`launch_with_env`] plus extra command-line arguments after the manifest's
+/// own (for example `-join=<inviteId>` when accepting a multiplayer invite).
+pub fn launch_with_env_args(
+    root: &Path,
+    m: &Manifest,
+    session_token: &str,
+    api_base: &str,
+    extra_env: &[(&str, &str)],
+    extra_args: &[String],
+) -> anyhow::Result<std::process::Child> {
     let exe = file_path(root, &m.launch.executable)?;
     if !exe.is_file() {
         anyhow::bail!("game executable is missing; run Verify to repair the install");
@@ -175,6 +188,7 @@ pub fn launch_with_env(
     let mut cmd = std::process::Command::new(&exe);
     cmd.args(&m.launch.args)
         .arg("-zirtola")
+        .args(extra_args)
         .current_dir(wd)
         .env("ZIRTOLA_SESSION_TOKEN", session_token)
         .env("ZIRTOLA_GAME_ID", &m.game_id)

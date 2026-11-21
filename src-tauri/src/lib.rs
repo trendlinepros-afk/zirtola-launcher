@@ -10,6 +10,7 @@ mod prereqs;
 mod reports;
 mod running;
 mod saves;
+mod social;
 mod startup;
 mod state;
 
@@ -151,6 +152,16 @@ pub fn run() {
             commands::pending_crashes,
             commands::send_crash_report,
             commands::dismiss_crash,
+            social::social_friends,
+            social::social_inbox,
+            social::social_presence,
+            social::social_friend_request,
+            social::social_friend_request_action,
+            social::social_remove_friend,
+            social::social_block,
+            social::social_invite,
+            social::social_invite_action,
+            social::social_invite_get,
         ])
         .build(tauri::generate_context!());
     match built {

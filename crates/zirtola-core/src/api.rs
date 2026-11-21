@@ -594,6 +594,30 @@ impl ApiClient {
         .await
     }
 
+    // ---- social: friends, presence, game invites (the website's docs/SOCIAL_API.md) ----
+    // `path` is below /v1/social/ and built by the caller from checked ids only.
+
+    pub async fn social_get(&self, at: &str, path: &str) -> Result<serde_json::Value, ApiError> {
+        self.get(&format!("/v1/social/{path}"), Some(at)).await
+    }
+
+    pub async fn social_post(
+        &self,
+        at: &str,
+        path: &str,
+        body: &serde_json::Value,
+    ) -> Result<serde_json::Value, ApiError> {
+        self.post(&format!("/v1/social/{path}"), Some(at), body).await
+    }
+
+    pub async fn social_delete(&self, at: &str, path: &str) -> Result<serde_json::Value, ApiError> {
+        let req = self
+            .http
+            .delete(self.url(&format!("/v1/social/{path}")))
+            .bearer_auth(at);
+        Self::decode(req.send().await?).await
+    }
+
     /// Request a launch token. `device_id` is the launcher's random install id
     /// (the server stores only a hash) and `device_name` a friendly PC name;
     /// together they let the studio see and reset a license's devices.

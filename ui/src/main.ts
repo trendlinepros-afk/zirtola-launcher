@@ -28,6 +28,7 @@ import * as fmt from "./format";
 import { focusFirst, onGamepadActive, onNavAction } from "./nav";
 import { buyUrl, openLink, storeUrl } from "./links";
 import { belowMinimum, needsRecheck, runStartupChecks } from "./startup";
+import { MULTIPLAYER_GAMES, STATUS_LABEL, badgeCount, hostLine, joinLinkInvite, newIncoming, statusText, type Friend, type FriendsList, type GameInvite, type Inbox } from "./friends";
 import { PromptMemo, entriesBetween, gamePromptKind, requiredGameText, requiredLauncherText } from "./updates";
 import { parseNotes } from "./notes";
 import { blocking, installable, installLine, playBlockedReason } from "./requirements";
@@ -39,7 +40,7 @@ function openSite(url: string | null | undefined, what: string) {
 
 // ------------------------------------------------------------------ state
 
-type View = "library" | "settings" | "requirements";
+type View = "library" | "friends" | "settings" | "requirements";
 
 const S = {
   info: null as AppInfo | null,
@@ -67,6 +68,11 @@ const S = {
   pending: new Map<string, number>(),
   // Games that became owned while the launcher was open (highlighted).
   justOwned: new Set<string>(),
+  // Friends and multiplayer invites (polled while signed in, see socialTick).
+  friends: null as FriendsList | null,
+  inbox: null as Inbox | null,
+  invitesSeen: new Set<string>(),
+  friendsError: null as string | null,
 };
 
 // ------------------------------------------------------------------ dom helpers
@@ -151,7 +157,12 @@ function hints(): HTMLElement | null {
 function body() {
   if (!S.booted) return h("main", { class: "boot" }, h("div", { class: "spinner" }));
   if (!S.me) return signInScreen();
-  return h("div", { class: "shell" }, sidebar(), h("main", { class: "content" }, S.view === "settings" ? settingsView() : S.view === "requirements" ? requirementsView() : libraryView()));
+  return h(
+    "div",
+    { class: "shell" },
+    sidebar(),
+    h("main", { class: "content" }, S.view === "settings" ? settingsView() : S.view === "requirements" ? requirementsView() : S.view === "friends" ? friendsView() : libraryView()),
+  );
 }
 
 // ------------------------------------------------------------------ sign in
@@ -217,7 +228,7 @@ async function signIn() {
 // ------------------------------------------------------------------ sidebar
 
 function sidebar() {
-  const item = (id: View, label: string, ico: string) =>
+  const item = (id: View, label: string, ico: string, badge = 0) =>
     h(
       "button",
       {
@@ -227,16 +238,19 @@ function sidebar() {
           S.view = id;
           render();
           if (id === "library") void loadLibrary();
+          if (id === "friends") void loadFriends();
         },
         type: "button",
       },
       h("span", { class: "ico", html: ico }),
       h("span", {}, label),
+      badge > 0 ? h("span", { class: "nav-badge" }, String(badge)) : null,
     );
   return h(
     "nav",
     { class: "sidebar" },
     item("library", "Library", icons.library),
+    item("friends", "Friends", icons.friends, badgeCount(S.inbox)),
     h(
       "button",
       { class: "nav-item", "data-id": "nav-store", type: "button", onclick: () => void openSite(storeUrl(S.info), "store") },
@@ -288,9 +302,13 @@ async function signOut() {
     toast("Pause your downloads before signing out.", "error");
     return;
   }
+  await api.socialPresence(false).catch(() => undefined);
   await api.signOut();
   S.me = null;
   S.library = [];
+  S.friends = null;
+  S.inbox = null;
+  S.invitesSeen.clear();
   render();
   focusFirst();
 }
@@ -1629,6 +1647,251 @@ function requirementsView() {
   );
 }
 
+// ------------------------------------------------------------------ friends & multiplayer invites
+
+const SOCIAL_POLL_MS = 15_000;
+const PRESENCE_EVERY_MS = 30_000;
+let lastPresence = 0;
+
+function gameTitle(id: string): string | undefined {
+  return S.catalog.find((g) => g.id === id)?.title ?? S.library.find((g) => g.game.id === id)?.game.title;
+}
+
+// The game to invite friends to: the selected one if it has multiplayer and is owned, else the first owned one that has.
+function inviteGame(): string | null {
+  const owned = (id: string | null) => !!id && S.library.some((g) => g.game.id === id && g.owned);
+  if (S.selected && MULTIPLAYER_GAMES.includes(S.selected) && owned(S.selected)) return S.selected;
+  return MULTIPLAYER_GAMES.find((id) => owned(id)) ?? null;
+}
+
+async function loadFriends() {
+  if (!S.me) return;
+  try {
+    S.friends = await api.socialFriends(inviteGame());
+    S.friendsError = null;
+  } catch (e) {
+    S.friendsError = errorMessage(e);
+  }
+  if (S.view === "friends") render();
+}
+
+// Every 15 s while signed in: invites and requests (a toast for each new invite), the heartbeat every 30 s, and the
+// friends list while it's open. The launcher stays running hidden while a game plays, so invites still arrive; the
+// game shows its own toast then, so the launcher only flashes its taskbar button.
+async function socialTick() {
+  if (!S.me) return;
+  try {
+    if (Date.now() - lastPresence >= PRESENCE_EVERY_MS) {
+      lastPresence = Date.now();
+      await api.socialPresence(true);
+    }
+    const box = await api.socialInbox();
+    const fresh = newIncoming(S.invitesSeen, box);
+    const before = badgeCount(S.inbox);
+    S.inbox = box;
+    for (const i of box.incoming) S.invitesSeen.add(i.id);
+    for (const i of fresh) announceInvite(i);
+    if (S.view === "friends") await loadFriends();
+    else if (badgeCount(box) !== before) render();
+  } catch {
+    /* offline or signed out: the next tick tries again */
+  }
+}
+setInterval(() => void socialTick(), SOCIAL_POLL_MS);
+
+function announceInvite(i: GameInvite) {
+  const title = gameTitle(i.game_id) ?? "a game";
+  toast(`${i.from.display_name} invited you to play ${title}.`);
+  void getCurrentWindow().requestUserAttention(2).catch(() => undefined); // (2 = informational: flashes the taskbar)
+  if (!document.querySelector(".modal-backdrop")) inviteDialog(i);
+}
+
+function inviteDialog(i: GameInvite) {
+  const title = gameTitle(i.game_id) ?? i.game_id;
+  const close = modal(
+    `${i.from.display_name} invited you to play`,
+    h(
+      "div",
+      { "data-id": `invite-${i.id}` },
+      h("p", {}, h("strong", {}, title), i.site_name ? ` · ${i.site_name}` : ""),
+      h("p", { class: "muted" }, hostLine(i), i.you_host ? ". The game starts and opens a session on a site you pick." : ". The game starts and joins their site."),
+      h(
+        "div",
+        { class: "modal-actions" },
+        btn("invite-decline", "Decline", () => {
+          close();
+          void answerInvite(i, "decline");
+        }, { cls: "ghost" }),
+        btn("invite-accept", i.you_host ? "Accept and host" : "Accept and join", () => {
+          close();
+          void acceptInvite(i);
+        }, { cls: "primary", icon: icons.play }),
+      ),
+    ),
+  );
+}
+
+async function answerInvite(i: GameInvite, action: "decline" | "cancel") {
+  try {
+    await api.socialInviteAction(i.id, action);
+  } catch (e) {
+    handleError(e);
+  }
+  void socialTick();
+}
+
+// Accept, then start the game with the invite (it shows "joining" and connects once the host's session is open).
+async function acceptInvite(i: GameInvite) {
+  const lg = S.library.find((g) => g.game.id === i.game_id);
+  if (!lg?.owned) return toast(`You don't own ${gameTitle(i.game_id) ?? "this game"}.`, "error");
+  if (!lg.install?.version) {
+    S.selected = i.game_id;
+    S.view = "library";
+    render();
+    return toast(`Install ${lg.game.title} first, then accept again from Friends.`, "error");
+  }
+  if (lg.install.update_required || lg.job) {
+    S.selected = i.game_id;
+    S.view = "library";
+    render();
+    return toast(`Update ${lg.game.title} first: you and your friend need the same version.`, "error");
+  }
+  try {
+    const r = await api.socialInviteAction(i.id, "accept");
+    await api.launch(lg.game.id, lg.game.title, { invite_id: i.id, ticket: r.invite.join_ticket ?? null });
+    toast(i.you_host ? `Starting ${lg.game.title}: pick a site to host.` : `Starting ${lg.game.title} and joining ${i.from.display_name}…`);
+  } catch (e) {
+    if (errorCode(e) === "device_conflict") deviceConflictDialog(lg.game, e as CmdError);
+    else handleError(e);
+  }
+  void socialTick();
+}
+
+async function joinFromLink(inviteId: string) {
+  if (!S.me) return toast("Sign in first, then use the link again.", "error");
+  await socialTick();
+  const i = S.inbox?.incoming.find((x) => x.id === inviteId);
+  if (!i) return toast("That invite has expired or was cancelled.", "error");
+  S.view = "friends";
+  render();
+  await acceptInvite(i);
+}
+
+async function inviteFriend(f: Friend) {
+  const game = inviteGame();
+  if (!game) return toast("Invites are for a multiplayer game you own.", "error");
+  try {
+    const r = await api.socialInvite(f.id, game);
+    const lg = S.library.find((g) => g.game.id === game);
+    if (r.invite.you_host && lg?.install?.version) {
+      toast(`Invite sent. You host: starting ${lg.game.title}, open the site you want to share.`);
+      await api.launch(lg.game.id, lg.game.title, { invite_id: r.invite.id, ticket: null });
+    } else if (r.invite.you_host) {
+      toast(`Invite sent. Install ${lg?.game.title ?? "the game"} to host.`);
+    } else {
+      toast(`Invite sent. ${f.display_name}'s PC is the stronger one, so they host: you'll join when they accept.`);
+    }
+  } catch (e) {
+    handleError(e);
+  }
+  void socialTick();
+}
+
+function friendsView() {
+  if (!S.friends && !S.friendsError) {
+    void loadFriends();
+    return h("div", { class: "empty" }, h("div", { class: "spinner" }));
+  }
+  const game = inviteGame();
+  const input = h("input", { class: "text", placeholder: "Zirtola username", "data-id": "friend-name", maxlength: "64", spellcheck: "false", autocomplete: "off" }) as HTMLInputElement;
+  const add = async () => {
+    const name = input.value.trim();
+    if (!name) return;
+    try {
+      const r = await api.socialFriendRequest(name);
+      toast(r.state === "friends" ? `You and ${name} are friends now.` : `Friend request sent to ${name}.`);
+      input.value = "";
+      await loadFriends();
+    } catch (e) {
+      toast(errorMessage(e), "error");
+    }
+  };
+  input.addEventListener("keydown", (e) => { if (e.key === "Enter") void add(); });
+  const fl = S.friends;
+  const inv = S.inbox;
+  const invites = [...(inv?.incoming ?? []), ...(inv?.outgoing ?? [])];
+  return h(
+    "div",
+    { class: "friends" },
+    h("h1", {}, "Friends"),
+    h("p", { class: "muted" }, game ? `Invite a friend to play ${gameTitle(game)} together. The stronger PC hosts the site.` : "Friends from zirtola.com. Multiplayer invites need a multiplayer game you own (Dirt Digger)."),
+    S.friendsError ? h("p", { class: "error-text" }, S.friendsError) : null,
+    h("div", { class: "friend-add" }, input, btn("friend-add", "Add friend", () => void add(), { cls: "secondary" })),
+    invites.length
+      ? h(
+          "section",
+          {},
+          h("h2", {}, "Game invites"),
+          ...invites.map((i) =>
+            h(
+              "div",
+              { class: "friend-row invite" },
+              h("div", { class: "friend-main" }, h("strong", {}, i.direction === "incoming" ? `${i.from.display_name} invited you` : `You invited ${i.to.display_name}`), h("small", {}, `${gameTitle(i.game_id) ?? i.game_id} · ${hostLine(i)}${i.status === "accepted" ? " · accepted" : ""}`)),
+              i.direction === "incoming" && i.status === "pending" ? btn(`inv-accept-${i.id}`, i.you_host ? "Accept and host" : "Accept and join", () => void acceptInvite(i), { cls: "primary" }) : null,
+              i.direction === "incoming" && i.status === "accepted" && !i.you_host ? btn(`inv-join-${i.id}`, "Join again", () => void acceptInvite(i), { cls: "secondary" }) : null,
+              btn(`inv-x-${i.id}`, i.direction === "incoming" && i.status === "pending" ? "Decline" : i.status === "accepted" ? "Leave" : "Cancel", () => void answerInvite(i, i.direction === "incoming" && i.status === "pending" ? "decline" : "cancel"), { cls: "ghost" }),
+            ),
+          ),
+        )
+      : null,
+    fl?.incoming.length
+      ? h(
+          "section",
+          {},
+          h("h2", {}, "Friend requests"),
+          ...fl.incoming.map((r) =>
+            h(
+              "div",
+              { class: "friend-row" },
+              h("div", { class: "avatar" }, fmt.initials(r.user.display_name)),
+              h("div", { class: "friend-main" }, h("strong", {}, r.user.display_name), h("small", {}, `@${r.user.username}`)),
+              btn(`req-accept-${r.id}`, "Accept", async () => { await api.socialFriendRequestAction(r.id, "accept").catch(handleError); await loadFriends(); void socialTick(); }, { cls: "primary" }),
+              btn(`req-decline-${r.id}`, "Decline", async () => { await api.socialFriendRequestAction(r.id, "decline").catch(handleError); await loadFriends(); void socialTick(); }, { cls: "ghost" }),
+            ),
+          ),
+        )
+      : null,
+    h(
+      "section",
+      {},
+      h("h2", {}, `Friends${fl ? ` · ${fl.friends.filter((f) => f.presence.status !== "offline").length} online` : ""}`),
+      fl && fl.friends.length
+        ? h(
+            "div",
+            {},
+            ...fl.friends.map((f) =>
+              h(
+                "div",
+                { class: `friend-row ${f.presence.status}` },
+                h("div", { class: "avatar" }, fmt.initials(f.display_name), h("span", { class: `presence-dot ${f.presence.status}`, title: STATUS_LABEL[f.presence.status] })),
+                h("div", { class: "friend-main" }, h("strong", {}, f.display_name), h("small", {}, statusText(f, gameTitle))),
+                game
+                  ? btn(`invite-${f.id}`, "Invite to play", () => void inviteFriend(f), {
+                      cls: f.presence.status === "offline" ? "ghost" : "secondary",
+                      icon: icons.play,
+                      disabled: !f.can_invite,
+                      title: f.can_invite ? undefined : `${f.display_name} doesn't own ${gameTitle(game)} or isn't taking invites`,
+                    })
+                  : null,
+              ),
+            ),
+          )
+        : h("p", { class: "muted" }, "No friends yet. Add someone by their Zirtola username, or from their profile on zirtola.com."),
+      fl?.outgoing.length ? h("p", { class: "muted" }, `Waiting for ${fl.outgoing.map((r) => r.user.display_name).join(", ")} to accept.`) : null,
+    ),
+  );
+}
+
 // ------------------------------------------------------------------ toasts
 
 function toast(text: string, kind: "info" | "error" = "info") {
@@ -1748,6 +2011,7 @@ async function boot() {
   focusFirst();
   if (S.pending.size) schedulePurchasePoll();
   if (S.me) api.pendingCrashes().then((list) => list.forEach(queueCrash)).catch(() => undefined);
+  if (S.me) void socialTick();
   const link = await api.startupDeepLink().catch(() => null);
   if (link) handleDeepLink(link);
 }
@@ -1817,6 +2081,12 @@ setInterval(() => refreshSoon(0), 15 * 60_000);
 // zirtola://refresh[?game=<id>] (the website's "Return to the launcher" link):
 // refresh right away and select the game.
 function handleDeepLink(raw: string) {
+  // zirtola://join?invite=<id> (the website's "Join in the launcher"): accept the invite and start the game
+  const invite = joinLinkInvite(raw);
+  if (invite) {
+    void joinFromLink(invite);
+    return;
+  }
   try {
     const u = new URL(raw);
     if (u.protocol !== "zirtola:") return;

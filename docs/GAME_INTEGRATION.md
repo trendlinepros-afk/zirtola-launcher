@@ -15,6 +15,14 @@ When the launcher starts a game it:
 | `ZIRTOLA_GAME_VERSION` | installed version, e.g. `1.2.0` |
 | `ZIRTOLA_API_BASE` | e.g. `https://www.zirtola.com/api/launcher` |
 | `ZIRTOLA_PLAY_SESSION_ID` | the launcher's playtime id for this run (career stats, see `docs/GAME_STATS_API.md`) |
+| `ZIRTOLA_JOIN_TICKET` | only when the player accepted a multiplayer invite as the guest: a join ticket to show the host (see below) |
+
+**Multiplayer invites.** When the player accepts a friend's invite in the Friends panel (or the website's
+`zirtola://join?invite=<id>` link), the game starts with `-join=<inviteId>` on the command line. The game reads
+the invite (`GET {ZIRTOLA_API_BASE}/v1/social/invites/<id>` with the session token) and either hosts (`you_host`:
+pick a site, open the session, post `connect`) or waits for the host's `connect` and joins, presenting
+`ZIRTOLA_JOIN_TICKET`. A game that's already open isn't started again: it polls the same invites itself
+(`/v1/social/inbox`). The whole social API is the website's `docs/SOCIAL_API.md`.
 
 The token goes in the environment, not the command line, so it does not show
 up in process listings or crash reports.

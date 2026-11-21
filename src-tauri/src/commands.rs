@@ -498,13 +498,28 @@ pub async fn forget_install(state: State<'_, AppState>, game_id: String) -> CmdR
     Ok(())
 }
 
+/// A multiplayer invite the player accepted: the game starts and joins the host's session.
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct JoinInvite {
+    pub invite_id: String,
+    pub ticket: Option<String>,
+}
+
 #[tauri::command]
 pub async fn launch_game(
     app: AppHandle,
     state: State<'_, AppState>,
     game_id: String,
     title: Option<String>,
+    join: Option<JoinInvite>,
 ) -> CmdResult<()> {
+    // Joining a friend's multiplayer session: the invite id goes on the command line (-join=<id>) and the guest's
+    // join ticket in the environment (never on the command line, where other programs can read it).
+    if let Some(j) = &join {
+        if !crate::social::valid_id(&j.invite_id) || !j.ticket.as_deref().map_or(true, crate::social::valid_ticket) {
+            return Err(CmdError::new("bad_request", "That invite can't be used."));
+        }
+    }
     if state.job_running(&game_id).is_some() {
         return Err(CmdError::new(
             "busy",
@@ -518,6 +533,14 @@ pub async fn launch_game(
             "This game is not installed.",
         ));
     };
+    // An invite while the game is already open: the running game picks it up itself (its Multiplayer menu and toast
+    // poll the same invites), so no second copy.
+    if join.is_some() && crate::running::under(&root).iter().any(|p| p.has_window) {
+        return Err(CmdError::new(
+            "already_running",
+            "The game is already open: the invite is waiting in its Multiplayer menu.",
+        ));
+    }
     let device_id = state.device_id();
     // A hardware label, not the computer name (which often contains the user's name).
     let device_name = state.device_label();
@@ -540,14 +563,16 @@ pub async fn launch_game(
     // The run's playtime id, also given to the game so its career-stats
     // reports can name the run (docs/GAME_STATS_API.md).
     let play_session_id = crate::playtime::new_session_id();
-    let child = install::launch_with_env(
-        &root,
-        &m,
-        &token.token,
-        state.api.base(),
-        &[("ZIRTOLA_PLAY_SESSION_ID", play_session_id.as_str())],
-    )
-    .map_err(|e| CmdError::new("launch_failed", format!("{e:#}")))?;
+    let mut env: Vec<(&str, &str)> = vec![("ZIRTOLA_PLAY_SESSION_ID", play_session_id.as_str())];
+    let mut args: Vec<String> = Vec::new();
+    if let Some(j) = &join {
+        args.push(format!("-join={}", j.invite_id));
+        if let Some(t) = j.ticket.as_deref() {
+            env.push(("ZIRTOLA_JOIN_TICKET", t));
+        }
+    }
+    let child = install::launch_with_env_args(&root, &m, &token.token, state.api.base(), &env, &args)
+        .map_err(|e| CmdError::new("launch_failed", format!("{e:#}")))?;
     let title = title.unwrap_or_else(|| m.game_id.clone());
     let user_id = crate::playtime::current_user(&state).await;
     crate::reports::watch_game(app, child, root, m, title, user_id, play_session_id);

@@ -241,7 +241,13 @@ node Tools\release\release.mjs --version 0.2.0 --channel beta
 ```
 
 Testers are players you gave beta access (**Studio → Licensing → a player →
-Give a license → tick Beta access**). They switch **Beta: on** next to Play in the launcher.
+Give a license → tick Beta access**). They pick **Beta** in the channel picker next to Play in the launcher.
+
+Charlie works the same way for a hand-picked group (advanced test builds):
+`--channel charlie` publishes to the website's `charlie` branch, testers are players
+you gave **Charlie access** (Studio → Licensing → Charlie access, or Add Charlie on a
+player's licence), and they pick **Charlie** in the launcher. Charlie is separate from
+beta: having one doesn't give the other.
 
 **Check it worked:**
 

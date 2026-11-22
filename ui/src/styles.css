@@ -257,6 +257,14 @@ textarea.text.comment { width: 100%; height: auto; padding: 10px 12px; resize: v
 .notes ul { margin: 4px 0; padding-left: 18px; }
 .notes code { background: #0d1014; padding: 1px 5px; border-radius: 4px; font-size: 12.5px; }
 .btn.beta-on { border-color: rgba(155, 120, 230, .7); color: #d9ccff; }
+.pill.charlie { background: rgba(64, 196, 186, .14); border-color: rgba(64, 196, 186, .5); color: #9ee8df; }
+/* Channel picker: Stable / Beta / Charlie as one segmented control. */
+.channel-pick { display: inline-flex; align-items: center; gap: 2px; padding: 3px; border-radius: 12px; border: 1px solid var(--line-2); background: rgba(22, 27, 34, .72); backdrop-filter: blur(8px); }
+.channel-pick .btn.seg { height: 40px; padding: 0 14px; border-radius: 9px; border-color: transparent; background: transparent; color: var(--muted); font-size: 13px; }
+.channel-pick .btn.seg:hover { background: #232a34; color: var(--text); }
+.channel-pick .btn.seg.on { background: #232a34; color: var(--text); border-color: var(--line-2); }
+.channel-pick .btn.seg.on.beta { border-color: rgba(155, 120, 230, .7); color: #d9ccff; background: rgba(155, 120, 230, .14); }
+.channel-pick .btn.seg.on.charlie { border-color: rgba(64, 196, 186, .7); color: #b5f0e9; background: rgba(64, 196, 186, .12); }
 .soon-badge { align-self: center; font-size: 12px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: #cdd5de; background: rgba(255, 255, 255, .08); border: 1px solid rgba(255, 255, 255, .16); padding: 6px 10px; border-radius: 99px; }
 
 /* ---------------------------------------------------------------- license key */

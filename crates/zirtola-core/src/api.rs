@@ -528,9 +528,10 @@ impl ApiClient {
         Self::decode(resp).await
     }
 
-    /// Release notes per version, newest first (public).
-    pub async fn changelog(&self, game_id: &str, branch: &str) -> Result<serde_json::Value, ApiError> {
-        self.get(&format!("/v1/games/{game_id}/changelog?branch={branch}"), None)
+    /// Release notes per version, newest first. Stable and beta are public;
+    /// charlie needs the access token of an account with Charlie access.
+    pub async fn changelog(&self, game_id: &str, branch: &str, bearer: Option<&str>) -> Result<serde_json::Value, ApiError> {
+        self.get(&format!("/v1/games/{game_id}/changelog?branch={branch}"), bearer)
             .await
     }
 

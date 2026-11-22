@@ -57,7 +57,7 @@ It ends by printing:
 1. Give yourself beta access: <http://localhost:3000/login> as the admin →
    **Studio → Licensing** → find **Pixel Pioneer** → **Manage** → **Give or change a license** →
    Game **Dirt Digger**, tick **Beta access** → **Give license**.
-2. In the launcher, click **Library** (refreshes), then **Beta: off** next to Play → it turns **Beta: on**.
+2. In the launcher, click **Library** (refreshes), then pick **Beta** in the channel picker (Stable / Beta) next to Play.
 3. The launcher offers **Update to 1.0.1**. Click it: it downloads only the changed part.
 4. **What's new** opens by itself, with 1.0.1 marked **Installed** and **Beta**.
    The notes button (page icon) next to Play shows it any time.

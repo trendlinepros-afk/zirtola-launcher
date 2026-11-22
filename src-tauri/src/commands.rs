@@ -133,7 +133,7 @@ pub struct LibraryGame {
     game: CatalogGame,
     owned: bool,
     entitlement: Option<String>,
-    /// Channels the licence allows ("live" = stable, "beta").
+    /// Channels the licence allows ("live" = stable, "beta", "charlie").
     branches: Vec<String>,
     /// Channel this install follows.
     branch: String,
@@ -625,18 +625,51 @@ pub async fn game_changelog(state: State<'_, AppState>, game_id: String) -> CmdR
         .get(&game_id)
         .map(|r| r.branch.clone())
         .unwrap_or_else(|| "live".into());
-    Ok(state.api.changelog(&game_id, &branch).await?)
+    // Charlie's notes are private: the site only shows them to an account with
+    // Charlie access, so that request carries the access token.
+    if branch == "charlie" && state.session.lock().await.is_some() {
+        return state
+            .authed(|at| {
+                let api = state.api.clone();
+                let (gid, br) = (game_id.clone(), branch.clone());
+                async move { api.changelog(&gid, &br, Some(&at)).await }
+            })
+            .await;
+    }
+    Ok(state.api.changelog(&game_id, &branch, None).await?)
 }
 
-/// Switch a game between the stable ("live") and "beta" channels. The next
-/// library refresh offers that channel's build as an update.
+/// Release channels a game can follow: stable ("live"), "beta" and "charlie".
+const CHANNELS: [&str; 3] = ["live", "beta", "charlie"];
+
+/// Whether a game may follow `branch`: stable always; beta and charlie only when
+/// the licence carries that branch (one never implies the other).
+fn channel_allowed(branch: &str, licence: &[String]) -> bool {
+    branch == "live" || (CHANNELS.contains(&branch) && licence.iter().any(|b| b == branch))
+}
+
+/// Switch a game between the stable ("live"), "beta" and "charlie" channels. The
+/// next library refresh offers that channel's build as an update.
 #[tauri::command]
 pub async fn set_branch(state: State<'_, AppState>, game_id: String, branch: String) -> CmdResult<()> {
-    if branch != "live" && branch != "beta" {
+    if !CHANNELS.contains(&branch.as_str()) {
         return Err(CmdError::new("bad_request", "Unknown channel."));
     }
     if state.job_running(&game_id).is_some() {
         return Err(CmdError::new("busy", "Wait for the current task to finish."));
+    }
+    if branch != "live" {
+        let ents = state
+            .authed(|at| {
+                let api = state.api.clone();
+                async move { api.entitlements(&at).await }
+            })
+            .await?
+            .entitlements;
+        let licence = ents.iter().find(|e| e.game_id == game_id).map(|e| e.branches.clone()).unwrap_or_default();
+        if !channel_allowed(&branch, &licence) {
+            return Err(CmdError::new("not_entitled", "Your licence doesn't include that channel."));
+        }
     }
     let mut reg = state.registry.lock().await;
     let Some(mut rec) = reg.get(&game_id).cloned() else {
@@ -884,5 +917,25 @@ async fn prereq_input(state: &AppState, game_id: Option<&str>, need_bytes: Optio
             None => state.settings.lock().await.library_dir.clone(),
         },
         game_root: rec.filter(|_| installed).map(|r| r.path),
+    }
+}
+
+#[cfg(test)]
+mod channel_tests {
+    use super::channel_allowed;
+
+    fn lic(b: &[&str]) -> Vec<String> {
+        b.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn stable_always_beta_and_charlie_only_with_their_own_branch() {
+        assert!(channel_allowed("live", &lic(&[])));
+        assert!(channel_allowed("charlie", &lic(&["live", "charlie"])));
+        assert!(!channel_allowed("charlie", &lic(&["live", "beta"])));
+        assert!(!channel_allowed("beta", &lic(&["live", "charlie"])));
+        assert!(channel_allowed("beta", &lic(&["live", "beta", "charlie"])));
+        // a branch the launcher doesn't know is never followed, even if the licence has it
+        assert!(!channel_allowed("internal", &lic(&["live", "internal"])));
     }
 }

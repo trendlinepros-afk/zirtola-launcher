@@ -31,6 +31,7 @@ import { belowMinimum, needsRecheck, runStartupChecks } from "./startup";
 import { MULTIPLAYER_GAMES, STATUS_LABEL, badgeCount, hostLine, joinLinkInvite, newIncoming, statusText, type Friend, type FriendsList, type GameInvite, type Inbox } from "./friends";
 import { PromptMemo, entriesBetween, gamePromptKind, requiredGameText, requiredLauncherText } from "./updates";
 import { parseNotes } from "./notes";
+import { channelOptions, channelPill, currentChannel, switchedText } from "./channels";
 import { blocking, installable, installLine, playBlockedReason } from "./requirements";
 
 // Open a website link; on failure (no URL yet, browser blocked) tell the player.
@@ -526,13 +527,22 @@ function actions(lg: LibraryGame) {
   } else {
     row.append(...playButton(g, "primary big play"));
   }
-  if (lg.branches.includes("beta")) {
-    const onBeta = lg.branch === "beta";
+  // Channel picker: Stable plus whichever of Beta / Charlie the licence allows.
+  const channels = channelOptions(lg.branches);
+  if (channels.length > 1) {
+    const on = currentChannel(lg.branch, lg.branches);
     row.append(
-      btn("channel", onBeta ? "Beta: on" : "Beta: off", async () => {
-        await run(() => api.setBranch(g.id, onBeta ? "live" : "beta"));
-        toast(onBeta ? `${g.title} follows the stable channel again.` : `${g.title} now gets beta updates.`);
-      }, { cls: `ghost ${onBeta ? "beta-on" : ""}`, title: "Switch between the stable and beta channels" }),
+      h(
+        "div",
+        { class: "channel-pick", role: "radiogroup", "aria-label": "Release channel", title: "Release channel" },
+        ...channels.map((c) =>
+          btn(`channel-${c.id}`, c.label, async () => {
+            if (c.id === on) return;
+            await run(() => api.setBranch(g.id, c.id));
+            toast(switchedText(g.title, c.id));
+          }, { cls: `seg ${c.id === on ? `on ${c.id}` : ""}`, title: `${c.label}: ${c.blurb}` }),
+        ),
+      ),
     );
   }
   row.append(
@@ -941,6 +951,11 @@ function renderNotes(md: string): HTMLElement {
   return box;
 }
 
+function pillFor(channel: string | undefined) {
+  const p = channelPill(channel);
+  return p ? h("span", { class: `pill ${p.cls}` }, p.label) : null;
+}
+
 async function whatsNew(lg: LibraryGame, opts: { afterUpdate?: boolean } = {}) {
   let entries: Awaited<ReturnType<typeof api.changelog>>["entries"] = [];
   try {
@@ -966,7 +981,7 @@ async function whatsNew(lg: LibraryGame, opts: { afterUpdate?: boolean } = {}) {
                 "div",
                 { class: "cl-head" },
                 h("strong", {}, en.version),
-                en.channel === "beta" ? h("span", { class: "pill beta" }, "Beta") : null,
+                pillFor(en.channel),
                 en.version === installed ? h("span", { class: "pill installed" }, "Installed") : null,
                 h("small", {}, new Date(en.released_at).toLocaleDateString()),
               ),
@@ -975,7 +990,10 @@ async function whatsNew(lg: LibraryGame, opts: { afterUpdate?: boolean } = {}) {
           ),
         ),
   );
-  modal(opts.afterUpdate ? `${lg.game.title} updated: what's new` : `${lg.game.title}: updates`, h("div", {}, body));
+  // The notes follow the channel the game is on; say which when it isn't Stable.
+  const ch = channelPill(currentChannel(lg.branch, lg.branches));
+  const on = ch ? ` (${ch.label})` : "";
+  modal(opts.afterUpdate ? `${lg.game.title} updated: what's new${on}` : `${lg.game.title}: updates${on}`, h("div", {}, body));
 }
 
 // ------------------------------------------------------------------ update prompts
@@ -998,7 +1016,7 @@ function changelogList(entries: NoteEntry[]) {
           "div",
           { class: "cl-head" },
           h("strong", {}, en.version),
-          en.channel === "beta" ? h("span", { class: "pill beta" }, "Beta") : null,
+          pillFor(en.channel),
           en.mandatory ? h("span", { class: "pill required", title: en.mandatory_reason ?? "" }, "Required") : null,
           en.released_at && !Number.isNaN(Date.parse(en.released_at)) ? h("small", {}, new Date(en.released_at).toLocaleDateString()) : null,
         ),

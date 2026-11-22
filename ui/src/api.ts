@@ -79,6 +79,7 @@ export interface ActiveDevice {
 export type { PrereqItem } from "./requirements";
 import type { FriendsList, GameInvite, Inbox } from "./friends";
 import type { PrereqItem } from "./requirements";
+import type { Channel } from "./channels";
 
 export interface PrereqProgress {
   id: string;
@@ -100,7 +101,7 @@ export interface LicenseInfo {
 }
 
 export interface LibraryGame {
-  /** Channels the licence allows: "live" (stable) and maybe "beta". */
+  /** Channels the licence allows: "live" (stable), and "beta" and/or "charlie" when given. */
   branches: string[];
   /** Channel this install follows. */
   branch: string;
@@ -212,7 +213,7 @@ export const api = {
   socialInviteAction: (id: string, action: "accept" | "decline" | "cancel") => invoke<{ invite: GameInvite }>("social_invite_action", { id, action }),
   deactivateDevice: (activationId: string) => invoke<void>("deactivate_device", { activationId }),
   changelog: (gameId: string) => invoke<{ game_id: string; entries: ChangelogEntry[] }>("game_changelog", { gameId }),
-  setBranch: (gameId: string, branch: "live" | "beta") => invoke<void>("set_branch", { gameId, branch }),
+  setBranch: (gameId: string, branch: Channel) => invoke<void>("set_branch", { gameId, branch }),
   license: (gameId: string) => invoke<LicenseInfo>("game_license", { gameId }),
   hardwareReport: () => invoke<Record<string, unknown>>("hardware_report"),
   pendingCrashes: () => invoke<CrashCandidate[]>("pending_crashes"),

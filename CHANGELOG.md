@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.2.10
+
+**Friends and multiplayer invites**
+- **New Friends panel** in the sidebar. Add friends by username, accept or decline friend requests, and see who's online, in a game, or playing with you.
+- **Invite a friend to play** a multiplayer game you both own. They get a pop-up in their launcher with Accept and Decline, and Accept starts the game and joins your session.
+- The Friends button shows a badge when you have a new invite or friend request.
+
+**Release channels**
+- **The Beta button is now a channel picker.** Choose Stable, Beta or Charlie on the game, and only the channels your licence includes are shown. Most players only have Stable, so nothing changes for them.
+- **Charlie** is a new channel with advanced test builds for a small, hand-picked group of testers.
+- The release notes ("What's new") follow the channel you picked.
+
+The launcher updates itself, so you don't need to do anything.
+
+Let us know if you experience more issues with this.
+
 ## 0.2.9
 
 **Playtime**

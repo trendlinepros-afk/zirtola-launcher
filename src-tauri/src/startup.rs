@@ -82,26 +82,115 @@ pub fn begin() -> bool {
             error_box(&format!("The Zirtola Launcher hit an error and has to close.\n\n{msg}{}", log_hint()));
         }
     }));
-    match tauri::webview_version() {
-        Ok(v) => {
-            note(format!("WebView2 runtime {v}"));
-            match webview_block(&v) {
-                Some(b) => note(format!("WebView2 BLOCKED: {b}")),
-                None => note("WebView2 not blocked (no Image File Execution Options entry, runtime files present)"),
+    choose_webview()
+}
+
+/// The WebView2 the window is drawn with: `Some(folder)` = the fixed-version runtime shipped next to the exe,
+/// `None` = the one installed in Windows (Evergreen). Decided once in `begin()`.
+static WEBVIEW: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
+const WV2_ENV: &str = "WEBVIEW2_BROWSER_EXECUTABLE_FOLDER";
+const FIXED_PREFIX: &str = "Microsoft.WebView2.FixedVersionRuntime.";
+
+/// The fixed-version WebView2 runtime the installer put next to the exe (the newest, if there are several).
+/// Found by name, not from the config, so a launcher updated without the runtime still finds the one already there.
+fn find_fixed_runtime() -> Option<PathBuf> {
+    if std::env::var("ZIRTOLA_TEST_WEBVIEW_FIXED").as_deref() == Ok("missing") {
+        return None;
+    }
+    let dir = std::env::current_exe().ok()?.parent()?.to_path_buf();
+    let key = |name: &str| -> Vec<u32> {
+        name.trim_start_matches(FIXED_PREFIX).split('.').map_while(|p| p.parse().ok()).collect()
+    };
+    std::fs::read_dir(&dir)
+        .ok()?
+        .flatten()
+        .filter_map(|e| {
+            let name = e.file_name().to_string_lossy().into_owned();
+            (name.starts_with(FIXED_PREFIX) && e.path().join("msedgewebview2.exe").is_file()).then(|| (key(&name), e.path()))
+        })
+        .max_by(|a, b| a.0.cmp(&b.0))
+        .map(|(_, p)| p)
+}
+
+/// Point WebView2 at the fixed runtime, or at the system's. Tauri sets the variable itself while it builds the app
+/// (to the configured fixed runtime path), so this is applied again just before the window is made.
+fn apply_webview_env(fixed: Option<&std::path::Path>) {
+    // SAFETY (set_var/remove_var): called on the main thread before any WebView2 is created.
+    match fixed {
+        Some(p) => unsafe { std::env::set_var(WV2_ENV, p) },
+        None => match std::env::var_os("ZIRTOLA_TEST_WEBVIEW_SYSTEM") {
+            // test: hide the system's WebView2 the way a missing install looks (0x80070002)
+            Some(v) if v == "missing" => unsafe { std::env::set_var(WV2_ENV, std::env::temp_dir().join("zirtola-no-webview2")) },
+            _ => unsafe { std::env::remove_var(WV2_ENV) },
+        },
+    }
+}
+
+/// Which WebView2 is in use, for the log.
+fn webview_label() -> String {
+    match WEBVIEW.get() {
+        Some(Some(p)) => format!("fixed runtime in {}", p.display()),
+        Some(None) => "system runtime".into(),
+        None => "not chosen yet".into(),
+    }
+}
+
+/// Prefer the fixed runtime shipped with the launcher; fall back to the system's. If neither starts, say so in a
+/// message box (and the log) and return false.
+fn choose_webview() -> bool {
+    let mut chosen: Option<PathBuf> = None;
+    let mut fixed_err = String::new();
+    match find_fixed_runtime() {
+        Some(dir) => {
+            apply_webview_env(Some(&dir));
+            match tauri::webview_version() {
+                Ok(v) => {
+                    note(format!("WebView2: using the fixed runtime shipped with the launcher, version {v}, folder {}", dir.display()));
+                    chosen = Some(dir);
+                }
+                Err(e) => {
+                    fixed_err = e.to_string();
+                    note(format!("WebView2: the fixed runtime in {} did NOT start: {e}; trying the system's", dir.display()));
+                }
             }
-            true
         }
-        Err(e) => {
-            note(format!("WebView2 runtime NOT FOUND: {e}"));
-            error_box(&format!(
-                "The Zirtola Launcher needs Microsoft Edge WebView2, and it is missing or damaged on this PC.\n\n\
-                 Fix: download and run the \"Evergreen Standalone Installer\" from\n\
-                 https://developer.microsoft.com/microsoft-edge/webview2/\nthen start the launcher again.{}",
-                log_hint()
-            ));
-            false
+        None => note("WebView2: no fixed runtime next to the exe; using the system's"),
+    }
+    if chosen.is_none() {
+        apply_webview_env(None);
+        match tauri::webview_version() {
+            Ok(v) => {
+                note(format!("WebView2: using the system runtime, version {v}"));
+                match webview_block(&v) {
+                    Some(b) => note(format!("WebView2 BLOCKED: {b}")),
+                    None => note("WebView2 not blocked (no Image File Execution Options entry, runtime files present)"),
+                }
+            }
+            Err(e) => {
+                note(format!("WebView2 runtime NOT FOUND: {e}"));
+                let fixed = if fixed_err.is_empty() {
+                    String::new()
+                } else {
+                    format!("\nThe copy that comes with the launcher didn't start either: {fixed_err}")
+                };
+                error_box(&format!(
+                    "The Zirtola Launcher can't open: Microsoft Edge WebView2, which draws its window, is missing or damaged on this PC.\n\n\
+                     To fix it, try in order:\n\
+                     1. Repair WebView2: Windows Settings > Apps > Installed apps > Microsoft Edge WebView2 Runtime > Modify > Repair.\n\
+                     2. Or download the WebView2 \"Evergreen Standalone Installer\" (x64) from\n   \
+                     https://developer.microsoft.com/microsoft-edge/webview2/\n   \
+                     right-click it, choose \"Run as administrator\", then start the launcher again.\n\
+                     3. If it still won't open, reinstall the launcher from zirtola.com/download/launcher: it brings its own copy of WebView2.\n\n\
+                     Details: {e}{fixed}{}",
+                    log_hint()
+                ));
+                let _ = WEBVIEW.set(None);
+                return false;
+            }
         }
     }
+    let _ = WEBVIEW.set(chosen);
+    true
 }
 
 /// The interface answered (its first command arrived): the launcher is really on screen.
@@ -133,7 +222,35 @@ const BASE_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenPro
 /// Make the main window. When WebView2 won't start its browser process (seen: 0x80080005 "Server execution
 /// failed"), try again with a second profile folder (a stuck or damaged one is the usual cause), then with a
 /// brand-new folder and the GPU off. The folder that worked is remembered for the next start.
+///
+/// With the fixed runtime shipped next to the exe, its profile folders are separate from the ones the system's
+/// WebView2 used (a profile written by a newer browser version can't be opened by an older one). If the fixed
+/// runtime can't make a window at all, the system's WebView2 gets the same tries.
 pub fn create_main_window(app: &tauri::App) -> Result<(), String> {
+    let fixed = WEBVIEW.get().cloned().flatten();
+    apply_webview_env(fixed.as_deref());
+    note(format!("making the window with the WebView2 {}", webview_label()));
+    match create_window_tries(app, fixed.is_some()) {
+        Ok(()) => Ok(()),
+        Err(e) if fixed.is_some() => {
+            note(format!("the fixed WebView2 runtime could not make a window ({e}); trying the system's WebView2"));
+            apply_webview_env(None);
+            match tauri::webview_version() {
+                Ok(v) => {
+                    note(format!("WebView2: system runtime version {v}"));
+                    create_window_tries(app, false)
+                }
+                Err(se) => {
+                    note(format!("WebView2: no system runtime either: {se}"));
+                    Err(e)
+                }
+            }
+        }
+        Err(e) => Err(e),
+    }
+}
+
+fn create_window_tries(app: &tauri::App, fixed: bool) -> Result<(), String> {
     use tauri::Manager;
     let cfg = app
         .config()
@@ -144,7 +261,12 @@ pub fn create_main_window(app: &tauri::App) -> Result<(), String> {
         .cloned()
         .ok_or_else(|| "no main window in the config".to_string())?;
     let base = app.path().app_local_data_dir().map_err(|e| e.to_string())?;
-    let marker = base.join("webview_profile.txt");
+    // (the fixed runtime keeps its own profile folders and its own record of the one that worked)
+    let (sfx, marker) = if fixed {
+        ("-fixed", base.join("webview_profile_fixed.txt"))
+    } else {
+        ("", base.join("webview_profile.txt"))
+    };
     let remembered = std::fs::read_to_string(&marker).ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
 
     // (profile folder name or None for the default, extra switches)
@@ -152,14 +274,18 @@ pub fn create_main_window(app: &tauri::App) -> Result<(), String> {
     if let Some(r) = &remembered {
         tries.push((Some(r.clone()), BASE_ARGS.to_string()));
     }
-    tries.push((None, BASE_ARGS.to_string()));
-    if remembered.as_deref() != Some("EBWebView2") {
-        tries.push((Some("EBWebView2".into()), BASE_ARGS.to_string()));
+    let first = if fixed { Some(format!("EBWebView{sfx}")) } else { None };
+    if remembered.is_none() || remembered != first {
+        tries.push((first, BASE_ARGS.to_string()));
+    }
+    let second = format!("EBWebView2{sfx}");
+    if remembered.as_deref() != Some(second.as_str()) {
+        tries.push((Some(second), BASE_ARGS.to_string()));
     }
     let stamp = chrono::Local::now().format("%Y%m%d%H%M%S").to_string();
-    tries.push((Some(format!("EBWebView-{stamp}")), format!("{BASE_ARGS} --disable-gpu")));
+    tries.push((Some(format!("EBWebView{sfx}-{stamp}")), format!("{BASE_ARGS} --disable-gpu")));
     // last: a fresh folder with none of our switches at all, as a plain WebView2 app would start
-    tries.push((Some(format!("EBWebView-{stamp}-plain")), String::new()));
+    tries.push((Some(format!("EBWebView{sfx}-{stamp}-plain")), String::new()));
 
     // Retries (only reached when the first try failed) also write WebView2's own browser log, so a failure says why.
     let logs = log_path().parent().map(|p| p.to_path_buf()).unwrap_or_else(std::env::temp_dir);
@@ -186,9 +312,10 @@ pub fn create_main_window(app: &tauri::App) -> Result<(), String> {
         match b.build() {
             Ok(_) => {
                 note(format!(
-                    "window created (try {} of {}, profile {}, switches {args})",
+                    "window created (try {} of {}, WebView2 {}, profile {}, switches {args})",
                     i + 1,
                     tries.len(),
+                    if fixed { "fixed runtime" } else { "system runtime" },
                     folder.as_deref().unwrap_or("default")
                 ));
                 if remembered.as_deref() != folder.as_deref() {
@@ -351,7 +478,9 @@ pub fn failed_webview(err: &str) {
         "The Zirtola Launcher's window could not start, because Windows wouldn't start Microsoft Edge WebView2 for it.\n\n\
          Please try, in order:\n\
          1. Restart the PC (this clears a stuck WebView2), then open the launcher normally (not \"Run as administrator\").\n\
-         2. Windows Settings > Apps > Installed apps > Microsoft Edge WebView2 Runtime > Modify > Repair.\n\
+         2. Windows Settings > Apps > Installed apps > Microsoft Edge WebView2 Runtime > Modify > Repair, or run the \
+         WebView2 \"Evergreen Standalone Installer\" (x64, from https://developer.microsoft.com/microsoft-edge/webview2/) \
+         with right-click > Run as administrator.\n\
          3. If you use antivirus other than Windows Security, allow zirtola-launcher.exe and msedgewebview2.exe.\n\
          4. Close overlay, audio-enhancer or RGB programs for a moment and try again{}.\n\n\
          Details: {err}{}",

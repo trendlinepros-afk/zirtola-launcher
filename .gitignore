@@ -31,3 +31,6 @@ Thumbs.db
 
 # generated winget manifests (scripts/winget-manifest.mjs)
 /packaging/winget/out/
+
+# Microsoft's fixed-version WebView2 runtime, fetched at build time (scripts/fetch-webview2.mjs, docs/WEBVIEW2.md)
+/src-tauri/Microsoft.WebView2.FixedVersionRuntime.*/

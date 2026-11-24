@@ -26,6 +26,16 @@ jobs:
       - name: Install npm dependencies
         run: npm ci
 
+      # Microsoft's fixed-version WebView2 runtime (docs/WEBVIEW2.md): the launcher's build needs it unpacked in
+      # src-tauri; the CAB (about 440 MB) is cached between runs and checked against its SHA-256 either way.
+      - uses: actions/cache@v4
+        with:
+          path: target/webview2/*.cab
+          key: webview2-${{ hashFiles('scripts/fetch-webview2.mjs') }}
+
+      - name: Fetch the WebView2 fixed runtime
+        run: node scripts/fetch-webview2.mjs
+
       - name: Secret scan
         run: node scripts/check-secrets.mjs
 

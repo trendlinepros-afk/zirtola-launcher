@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.2.11
+
+**Improved starting on more PCs**
+- **The launcher now brings its own copy of Microsoft Edge WebView2**, the part of Windows that draws its window. It no longer depends on the WebView2 installed in Windows, which improves starting on PCs where that is missing or damaged. If the launcher didn't open for you, download it again from zirtola.com/download/launcher and install it.
+- **Clearer message if it still can't open.** The launcher shows what went wrong and the steps to fix it, and writes the same to its startup log.
+- Launcher updates stay small: the copy of WebView2 comes with the installer from zirtola.com/download/launcher, and a launcher that is already working keeps using the WebView2 it has.
+
+The launcher updates itself, so you don't need to do anything.
+
+Let us know if you experience more issues with this.
+
 ## 0.2.10
 
 **Friends and multiplayer invites**

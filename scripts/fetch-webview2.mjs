@@ -16,7 +16,7 @@ import { createReadStream, createWriteStream, existsSync, mkdirSync, readFileSyn
 import { dirname, join } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 export const VERSION = "158.0.4370.33";
 export const FOLDER = `Microsoft.WebView2.FixedVersionRuntime.${VERSION}.x64`;
@@ -90,4 +90,5 @@ async function main() {
   log(`unpacked to ${DEST}`);
 }
 
-main().catch((e) => fail(e?.stack || String(e)));
+// (run as a script; importing it only gives the constants above)
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) main().catch((e) => fail(e?.stack || String(e)));

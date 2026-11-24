@@ -65,7 +65,7 @@ the website), and download, update, verify and play the games they own.
 
 | | Tauri + Rust | Electron + TypeScript |
 | --- | --- | --- |
-| Installer | NSIS with Microsoft's fixed WebView2 runtime inside (see docs/WEBVIEW2.md; 4 MB without it) | 80–100 MB (ships Chromium + Node) |
+| Installer | NSIS: full installer ~317 MB with its own WebView2 runtime, updates ~4 MB (docs/WEBVIEW2.md) | 80–100 MB (ships Chromium + Node) |
 | Memory at idle | ~40–80 MB | 150–300 MB |
 | Big resumable downloads | Native Rust: tokio, positional writes, SHA-256 with CPU extensions, no GC pauses | Node streams; workable but slower hashing and more memory |
 | Auto-update | Official updater plugin, minisign-signed feed (served by our website) | electron-updater, similar |
@@ -127,7 +127,6 @@ Build Tools with the C++ workload, WebView2 (preinstalled on Windows 11).
 
 ```powershell
 npm install
-node scripts/fetch-webview2.mjs   # once: Microsoft's fixed WebView2 runtime the launcher ships with (docs/WEBVIEW2.md)
 npm run mock:seed      # once: builds tools, creates ~620 MB of signed demo builds in mock-server/.data
 npm run mock           # mock website on http://127.0.0.1:8787 (keep running)
 npm run dev            # launcher in dev mode, talking to the mock

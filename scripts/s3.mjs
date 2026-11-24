@@ -9,6 +9,8 @@
 // Nothing here ever prints the secret.
 import { createHash, createHmac } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
+import http from "node:http";
+import https from "node:https";
 import { join } from "node:path";
 
 const sha256hex = (b) => createHash("sha256").update(b).digest("hex");
@@ -69,10 +71,37 @@ export async function headObject(cfg, key) {
   throw new Error(`HEAD ${key}: HTTP ${r.status}`);
 }
 
+// A big body in one fetch() fails on Windows (ENOBUFS: the whole buffer goes to one socket write), so bodies
+// over 16 MB (the launcher's full installer is ~320 MB) are written in 1 MB slices through node:http(s).
+const BIG_BODY = 16 * 1024 * 1024;
+function putLarge(url, headers, body) {
+  return new Promise((resolve, reject) => {
+    const u = new URL(url);
+    const mod = u.protocol === "https:" ? https : http;
+    const req = mod.request(u, { method: "PUT", headers: { ...headers, "content-length": body.length } }, (res) => {
+      const chunks = [];
+      res.on("data", (c) => chunks.push(c));
+      res.on("end", () => resolve({ ok: res.statusCode >= 200 && res.statusCode < 300, status: res.statusCode, text: async () => Buffer.concat(chunks).toString("utf8") }));
+    });
+    req.on("error", reject);
+    let off = 0;
+    const pump = () => {
+      while (off < body.length) {
+        const end = Math.min(off + 1024 * 1024, body.length);
+        const more = req.write(body.subarray(off, end));
+        off = end;
+        if (!more) return req.once("drain", pump);
+      }
+      req.end();
+    };
+    pump();
+  });
+}
+
 export async function putObject(cfg, key, body, contentType = "application/octet-stream") {
   const { url, headers } = signRequest(cfg, "PUT", key, { headers: { "content-type": contentType }, payloadHash: sha256hex(body) });
   for (let attempt = 1; ; attempt++) {
-    const r = await fetch(url, { method: "PUT", headers, body });
+    const r = body.length > BIG_BODY ? await putLarge(url, headers, body) : await fetch(url, { method: "PUT", headers, body });
     if (r.ok) return;
     const text = await r.text().catch(() => "");
     if (attempt >= 4 || (r.status >= 400 && r.status < 500 && r.status !== 429)) throw new Error(`PUT ${key}: HTTP ${r.status} ${text.slice(0, 300)}`);

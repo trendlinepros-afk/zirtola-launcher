@@ -77,8 +77,11 @@ launch public key into each game, see GAME_INTEGRATION.md). On the website:
    CHANGELOG, commits, tags `v0.2.1` and pushes the tag (`--dry-run` first to
    check).
 2. GitHub Actions → **Release** builds and signs on Windows (about 15 minutes)
-   and uploads to the bucket under `launcher/0.2.1/`: the installer (which is
-   also the update bundle), its `.sig` and `release.json`. **Players don't get
+   and uploads to the bucket under `launcher/0.2.1/`: the full installer (with the
+   WebView2 runtime, for the download page), the small update bundle (for installed
+   launchers), their `.sig` files and `release.json` (docs/WEBVIEW2.md). Both setups
+   are built by `node scripts/build-launcher.mjs --version 0.2.1`; locally, after the
+   version bump: `node scripts/launcher-bucket.mjs upload --version 0.2.1` uploads them. **Players don't get
    it yet.** The run's summary says so.
 3. Make it live: **Actions → Release → Run workflow → promote = `0.2.1`** (or
    locally `node scripts/launcher-bucket.mjs promote --version 0.2.1`).

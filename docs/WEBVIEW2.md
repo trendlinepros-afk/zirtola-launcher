@@ -6,8 +6,9 @@ install is missing or broken (seen on Windows 10 Home 22H2: `GetAvailableCoreWeb
 fails with `0x80070002`, "The system cannot find the file specified", even after running the Evergreen
 installer again) the launcher could not open at all.
 
-From 0.2.11 the installer carries Microsoft's **fixed-version WebView2 runtime** and the launcher uses it, so it
-no longer depends on the system install. The system's WebView2 is still the fallback.
+From 0.2.11 the full installer (zirtola.com/download/launcher) carries Microsoft's **fixed-version WebView2
+runtime** and the launcher uses it, so it no longer depends on the system install. The system's WebView2 is still
+the fallback. Updates stay small: they come as a separate setup without the runtime (below).
 
 ## The runtime we ship
 
@@ -25,19 +26,44 @@ Microsoft is the vendor of this component and allows apps to redistribute the fi
 (see "Distribute your app and the WebView2 Runtime" on learn.microsoft.com). Fixed-version runtimes are not
 updated by Windows; we move to a newer one ourselves (below), about every few months or for a security fix.
 
-## How it gets into the build
+## Two setups per version: full installer and small update
+
+Tauri's Windows updater has no delta updates and can't leave files out: the update **is** an NSIS setup `.exe`,
+run in passive update mode. A setup carrying the runtime would make every launcher update about 320 MB. So each
+version is built twice by `scripts/build-launcher.mjs --version <v>` (also used by the Release workflow and
+`release-launcher.mjs --local-build`):
+
+| File (target/release/bundle/nsis) | What | For |
+|---|---|---|
+| `Zirtola Launcher_<v>_x64-setup.exe` (+ `.sig`) | **full**: with the fixed WebView2 runtime | zirtola.com/download/launcher: new installs, reinstalls |
+| `Zirtola Launcher_<v>_x64-update.exe` (+ `.sig`) | **small**: no runtime | the update feed: installed launchers |
+
+- The small one is the base config (`src-tauri/tauri.conf.json`, `webviewInstallMode` `downloadBootstrapper`),
+  so plain `cargo build` / `cargo test` / `tauri dev` don't need the runtime at all.
+- The full one adds a config override written by the script (`target/launcher-full.conf.json`):
+  `webviewInstallMode = { "type": "fixedRuntime", "path": "./Microsoft.WebView2.FixedVersionRuntime.<ver>.x64/" }`
+  and a `beforeBuildCommand` that runs `scripts/fetch-webview2.mjs` first. The NSIS bundler then installs the
+  folder next to `zirtola-launcher.exe` (e.g. `%LOCALAPPDATA%\Zirtola Launcher\Microsoft.WebView2.FixedVersionRuntime.<ver>.x64\`).
+- An update (`/UPDATE` mode) never uninstalls the previous version first: files are overwritten in place, and
+  files the small setup doesn't contain (the runtime) are left alone. The launcher finds the runtime by folder
+  name (below), so it keeps using it after any number of small updates. Players who installed before 0.2.11 get
+  no runtime through updates and keep using the system's WebView2, as before.
+- `src-tauri/installer/hooks.nsh` (`NSIS_HOOK_POSTUNINSTALL`): a real uninstall (not an `/UPDATE` run) removes
+  every `Microsoft.WebView2.FixedVersionRuntime.*` folder in the install folder, because the uninstaller written
+  by a small setup doesn't know those files.
+- `scripts/launcher-bucket.mjs upload` uploads both; `release.json` describes the full installer at the top
+  level (`file`, `key`, `sha256`, `size`, `signature`, as before) and the small one under `update`. The website's
+  download page serves `file`; its update feed serves `update` when present (retail-store,
+  `src/lib/launcher/installer.ts` `updateArtifact`). A website without that change still works: its feed then
+  serves the full installer.
+
+### Fetching the runtime
 
 - The runtime is **not in git** (`.gitignore`: `/src-tauri/Microsoft.WebView2.FixedVersionRuntime.*/`).
 - `scripts/fetch-webview2.mjs` downloads the CAB into `target/webview2/`, checks the SHA-256 above, unpacks it
-  with Windows' `expand.exe` into `src-tauri/Microsoft.WebView2.FixedVersionRuntime.158.0.4370.33.x64/` and
-  checks `msedgewebview2.exe` is there. It does nothing if that version is already unpacked.
-- It runs automatically as part of `tauri build` (`build.beforeBuildCommand`), and as its own step in CI and the
-  Release workflow (with the CAB cached). **`cargo build` / `cargo test` need the folder too** (tauri-build
-  checks it exists), so on a fresh clone run `node scripts/fetch-webview2.mjs` once.
-- `src-tauri/tauri.conf.json`: `bundle.windows.webviewInstallMode = { "type": "fixedRuntime", "path":
-  "./Microsoft.WebView2.FixedVersionRuntime.158.0.4370.33.x64/" }`. The NSIS bundler then installs the folder
-  next to `zirtola-launcher.exe` (`%LOCALAPPDATA%\Zirtola Launcher\Microsoft.WebView2.FixedVersionRuntime.<ver>.x64\`,
-  or wherever the player installed it) and the uninstaller removes it.
+  with Windows' `expand.exe` into `src-tauri/Microsoft.WebView2.FixedVersionRuntime.<ver>.x64/` and checks
+  `msedgewebview2.exe` is there. It does nothing if that version is already unpacked. The Release workflow
+  caches the CAB.
 
 ## How the launcher picks a WebView2 at start (src-tauri/src/startup.rs)
 
@@ -69,37 +95,25 @@ Test switches (environment variables, for testing only):
   which gives the same `0x80070002` as the player's PC).
 - Both together reproduce the player's PC: the message box appears.
 
-## Size, and what Tauri allows for updates
+
+## Sizes
 
 | | 0.2.10 | 0.2.11 |
 |---|---|---|
-| Installer (= the update bundle) | 4.0 MB (4,018,429 bytes) | 316.7 MiB (332,101,463 bytes) |
-| Installed size | about 15 MB | about 960 MB (runtime 945 MB) |
-| Build time on the dev PC (makensis LZMA) | under a minute | about 10 minutes |
+| Full installer (download page) | 4.0 MB (one setup for both) | 316.6 MiB (332,016,587 bytes) |
+| Update bundle (update feed) | 4.0 MB | 3.8 MiB (4,025,275 bytes) |
+| Installed size | about 15 MB | about 960 MB with the runtime (945 MB of it) |
+| Build time on the dev PC | about 5 minutes | about 20 minutes (two builds; LZMA of the runtime ~10 min) |
 
-Tauri's Windows updater has no delta updates and no way to leave files out: the update **is** the NSIS setup
-`.exe`, run in passive update mode. With `fixedRuntime` the runtime is inside that setup, so **every launcher
-update downloads the whole runtime again**, even when its version didn't change. What Tauri does do:
-
-- An update (`/UPDATE` mode) does not uninstall the previous version first; files are overwritten in place, and
-  files the new setup doesn't contain are left alone.
-- The runtime folder's name contains its version, so it is replaced only when we change the version (the old
-  folder is then left behind by an update; the uninstaller removes only the current one).
-
-Ways to keep updates small later (not done in 0.2.11):
-
-1. **Two setups per version**: the full one (with the runtime) for zirtola.com/download/launcher, and a small
-   one (same code, built with `webviewInstallMode` `skip`) as the update bundle. Because the launcher finds the
-   runtime by folder name (above), a launcher updated by the small setup keeps using the runtime the full setup
-   installed. Needs: a second `tauri build` with a config override, the bucket upload sending the small `.sig`
-   setup as the update and the full one as the download, and an NSIS uninstall hook to remove
-   `Microsoft.WebView2.FixedVersionRuntime.*` folders (the small setup's uninstaller doesn't know them).
-2. **Download on demand**: ship no runtime; when neither WebView2 starts, the launcher (in Rust, before any
-   window) downloads the CAB above from Microsoft, checks the hash and unpacks it under `%LOCALAPPDATA%`.
+A fresh install from the full installer is the only time a player downloads the runtime. When we move to a newer
+runtime, only new installs get it; installed launchers keep the one they have (or the system's) until reinstalled.
+If that ever matters (e.g. a security fix in the runtime), a release can upload the full installer as the update
+too: `launcher-bucket.mjs upload --no-update-bundle`.
 
 ## Moving to a newer runtime
 
 1. On the WebView2 download page choose Fixed Version, the new version, x64; copy the CAB link.
 2. Download it, check `Get-AuthenticodeSignature` says Valid / Microsoft Corporation, take its SHA-256.
-3. Update `VERSION`, `URL`, `SHA256` in `scripts/fetch-webview2.mjs`, the `path` in `tauri.conf.json` and the
-   table above. Run `node scripts/fetch-webview2.mjs`, build, and check `startup.log` shows the new version.
+3. Update `VERSION`, `URL`, `SHA256` in `scripts/fetch-webview2.mjs` and the table above. Run
+   `node scripts/build-launcher.mjs --version <v> --only full`, install it, and check `startup.log` shows the new
+   version.

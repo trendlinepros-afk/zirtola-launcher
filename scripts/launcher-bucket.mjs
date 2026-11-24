@@ -2,10 +2,18 @@
 // The Zirtola Launcher's installer and updates live in the private Railway
 // bucket, never on GitHub. Layout:
 //
-//   launcher/<version>/Zirtola.Launcher_<version>_x64-setup.exe   installer = update bundle
+//   launcher/<version>/Zirtola.Launcher_<version>_x64-setup.exe    FULL installer, with Microsoft's WebView2
+//                                                                   runtime: the download page
 //   launcher/<version>/Zirtola.Launcher_<version>_x64-setup.exe.sig
-//   launcher/<version>/release.json   { version, file, key, sha256, size, signature, notes, pub_date }
+//   launcher/<version>/Zirtola.Launcher_<version>_x64-update.exe   SMALL update bundle, no runtime (since 0.2.11)
+//   launcher/<version>/Zirtola.Launcher_<version>_x64-update.exe.sig
+//   launcher/<version>/release.json   { version, file, key, sha256, size, signature, notes, pub_date,
+//                                       update: { file, key, sha256, size, signature } }
 //   launcher/latest.json              copy of the current release.json: THE POINTER
+//
+// The top-level file/key/sha256/size/signature describe the full installer, so a website that doesn't know
+// `update` keeps working (its update feed then serves the full installer). One that knows it gives installed
+// launchers the small bundle. scripts/build-launcher.mjs builds both; docs/WEBVIEW2.md says why.
 //
 // The website (zirtola.com/download/launcher and the launcher update feed)
 // only ever reads the pointer. Uploading never touches it; `promote` writes it
@@ -54,6 +62,25 @@ async function upload() {
   if (!existsSync(sigFile)) fail(`${local}.sig is missing: build with createUpdaterArtifacts and TAURI_SIGNING_PRIVATE_KEY`);
   const file = local.replace(/ /g, ".");
   const data = readFileSync(join(dir, local));
+  // The small update bundle (scripts/build-launcher.mjs). --no-update-bundle uploads the full installer only.
+  const noUpd = rest.includes("--no-update-bundle");
+  const localUpd = noUpd ? undefined : readdirSync(dir).find((f) => f.endsWith(`${version}_x64-update.exe`));
+  if (!noUpd && !localUpd) fail(`no *${version}_x64-update.exe in ${dir} (build with scripts/build-launcher.mjs, or pass --no-update-bundle)`);
+  let update;
+  if (localUpd) {
+    const updSig = join(dir, `${localUpd}.sig`);
+    if (!existsSync(updSig)) fail(`${localUpd}.sig is missing`);
+    const updFile = localUpd.replace(/ /g, ".");
+    const updData = readFileSync(join(dir, localUpd));
+    update = {
+      file: updFile,
+      key: `launcher/${version}/${updFile}`,
+      sha256: createHash("sha256").update(updData).digest("hex"),
+      size: updData.length,
+      signature: readFileSync(updSig, "utf8").trim(),
+    };
+    update.data = updData;
+  }
   const notesFile = arg("notes", `release-notes/${version}.md`);
   const notesText = existsSync(notesFile) ? readFileSync(notesFile, "utf8") : "";
   // A "Mandatory: <reason>" line in the notes (or --mandatory "<reason>") makes
@@ -72,14 +99,20 @@ async function upload() {
     ...(rest.includes("--mandatory") || notesMandatory
       ? { mandatory: true, mandatory_reason: (rest.includes("--mandatory") && !String(arg("mandatory", "") ?? "").startsWith("--") ? String(arg("mandatory", "")) : notesMandatory?.[1] ?? "").trim().slice(0, 200) }
       : {}),
+    ...(update ? { update: { file: update.file, key: update.key, sha256: update.sha256, size: update.size, signature: update.signature } } : {}),
   };
   const b = bucket();
   console.log(`launcher-bucket: uploading ${version} to ${b.bucket} (pointer unchanged)`);
   await putObject(b, rel.key, data, "application/vnd.microsoft.portable-executable");
   await putObject(b, `${rel.key}.sig`, Buffer.from(rel.signature), "text/plain");
+  if (update) {
+    await putObject(b, update.key, update.data, "application/vnd.microsoft.portable-executable");
+    await putObject(b, `${update.key}.sig`, Buffer.from(update.signature), "text/plain");
+  }
   // release.json last: its presence means the version is complete.
   await putObject(b, `launcher/${version}/release.json`, Buffer.from(JSON.stringify(rel, null, 2)), "application/json");
   console.log(`launcher-bucket: ${file} (${(rel.size / 1048576).toFixed(1)} MB, sha256 ${rel.sha256}) uploaded. Make it live with: promote --version ${version}`);
+  if (update) console.log(`launcher-bucket: update bundle ${update.file} (${(update.size / 1048576).toFixed(1)} MB, sha256 ${update.sha256}) uploaded.`);
 }
 
 async function promote() {
@@ -92,6 +125,11 @@ async function promote() {
   if (rel.version !== version || rel.key !== `launcher/${version}/${rel.file}`) fail("release.json doesn't match its version");
   const inst = await headObject(b, rel.key);
   if (!inst.exists || inst.size !== rel.size) fail(`${rel.key} is missing or incomplete: upload ${version} again`);
+  if (rel.update) {
+    if (rel.update.key !== `launcher/${version}/${rel.update.file}`) fail("release.json's update bundle doesn't match its version");
+    const upd = await headObject(b, rel.update.key);
+    if (!upd.exists || upd.size !== rel.update.size) fail(`${rel.update.key} is missing or incomplete: upload ${version} again`);
+  }
   const before = await getObject(b, "launcher/latest.json");
   await putObject(b, "launcher/latest.json", relBuf, "application/json");
   const was = before ? JSON.parse(before.toString("utf8")).version : "nothing";

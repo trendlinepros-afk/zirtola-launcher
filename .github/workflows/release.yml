@@ -116,14 +116,16 @@ jobs:
         if: env.ZIRTOLA_SIGN_MODE == 'azure'
         run: cargo install artifact-signing-cli --locked
 
-      - name: Build and sign (installer + updater signature)
+      - name: Build and sign (full installer + small update bundle, updater signatures)
         shell: pwsh
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
-          '{"bundle":{"createUpdaterArtifacts":true}}' | Out-File -Encoding ascii updater.conf.json
-          npx tauri build --bundles nsis --config updater.conf.json
+          # Two setups (docs/WEBVIEW2.md): the full installer with the WebView2 runtime, and the small update bundle.
+          $version = $env:RELEASE_TAG.TrimStart('v')
+          node scripts/build-launcher.mjs --version $version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Verify the Authenticode signature
         if: env.ZIRTOLA_SIGN_MODE != '' && env.ZIRTOLA_SIGN_MODE != 'none'

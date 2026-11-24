@@ -93,16 +93,15 @@ if (flag("local-build")) {
     TAURI_SIGNING_PRIVATE_KEY: readFileSync(keyFile, "utf8"),
     TAURI_SIGNING_PRIVATE_KEY_PASSWORD: process.env.TAURI_SIGNING_PRIVATE_KEY_PASSWORD ?? (existsSync(`${keyFile}.password`) ? readFileSync(`${keyFile}.password`, "utf8").trim() : ""),
   };
-  // Pass the config override as a file: a JSON argument loses its quotes in a shell.
-  const override = join(ROOT, "target", "release-updater.conf.json");
-  mkdirSync(dirname(override), { recursive: true });
-  writeFileSync(override, JSON.stringify({ bundle: { createUpdaterArtifacts: true } }));
-  const r = spawnSync("npx", ["tauri", "build", "--config", `"${override}"`], { cwd: ROOT, stdio: "inherit", env, shell: true });
-  if (r.status !== 0) fail("tauri build failed");
+  // Both setups: the full installer (with the WebView2 runtime) and the small update bundle (docs/WEBVIEW2.md).
+  const r = spawnSync("node", ["scripts/build-launcher.mjs", "--version", version], { cwd: ROOT, stdio: "inherit", env });
+  if (r.status !== 0) fail("build-launcher failed");
   const dir = join(ROOT, "target", "release", "bundle", "nsis");
-  const setup = readdirSync(dir).find((f) => f.endsWith(`${version}_x64-setup.exe`));
-  if (!setup || !existsSync(join(dir, `${setup}.sig`))) fail("No signed setup .exe found");
-  log(`built and signed ${join(dir, setup)}`);
+  for (const kind of ["setup", "update"]) {
+    const f = readdirSync(dir).find((n) => n.endsWith(`${version}_x64-${kind}.exe`));
+    if (!f || !existsSync(join(dir, `${f}.sig`))) fail(`No signed *${version}_x64-${kind}.exe found`);
+    log(`built and signed ${join(dir, f)}`);
+  }
   // --upload: put it in the bucket under launcher/<version>/ (pointer untouched),
   // with %USERPROFILE%\.zirtola-launcher-secrets\railway-bucket.json.
   if (flag("upload")) {

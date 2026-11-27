@@ -612,6 +612,18 @@ pub async fn game_license(state: State<'_, AppState>, game_id: String) -> CmdRes
         .await
 }
 
+/// The stats panel: the signed-in player's hours and gold recovered per game,
+/// fetched live from the website (its counted totals, never added up here).
+#[tauri::command]
+pub async fn player_stats(state: State<'_, AppState>) -> CmdResult<serde_json::Value> {
+    state
+        .authed(|at| {
+            let api = state.api.clone();
+            async move { api.me_stats(&at).await }
+        })
+        .await
+}
+
 /// Release notes for a game on its channel, newest first.
 #[tauri::command]
 pub async fn game_changelog(state: State<'_, AppState>, game_id: String) -> CmdResult<serde_json::Value> {

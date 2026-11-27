@@ -142,6 +142,7 @@ pub fn run() {
             commands::startup_deep_link,
             commands::deactivate_device,
             commands::game_changelog,
+            commands::player_stats,
             commands::game_license,
             commands::delete_game_saves,
             commands::prereqs_check,

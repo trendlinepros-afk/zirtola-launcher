@@ -33,6 +33,16 @@ const MAX_BATCH: usize = 50;
 struct Queued {
     user_id: String,
     report: PlaytimeReport,
+    /// Active seconds of this run the website already has (an earlier report
+    /// of it was accepted while this newer one waited): only the rest is new.
+    #[serde(default)]
+    acked_active: u64,
+}
+
+/// Active seconds a queued report adds to the website's totals: its run's
+/// running total less what the website already counted for the run.
+fn unsent_active(q: &Queued) -> u64 {
+    q.report.active_seconds.saturating_sub(q.acked_active)
 }
 
 static PENDING_LOCK: Mutex<()> = Mutex::new(());
@@ -62,11 +72,17 @@ fn save_pending(state: &AppState, pending: &HashMap<String, Queued>) {
 fn queue(state: &AppState, user_id: &str, report: PlaytimeReport) {
     let _g = PENDING_LOCK.lock().unwrap();
     let mut pending = load_pending(state);
+    // (a newer heartbeat of the same run keeps what the website already has of it)
+    let acked_active = pending
+        .get(&report.session_id)
+        .map(|q| q.acked_active)
+        .unwrap_or(0);
     pending.insert(
         report.session_id.clone(),
         Queued {
             user_id: user_id.to_string(),
             report,
+            acked_active,
         },
     );
     save_pending(state, &pending);
@@ -189,11 +205,16 @@ async fn flush_inner(app: &AppHandle) {
             if !(r.ok || permanent) {
                 continue;
             }
-            // Only drop it if no newer heartbeat replaced it meanwhile.
-            let unchanged = batch.iter().find(|b| b.session_id == r.session_id)
-                == pending.get(&r.session_id).map(|q| &q.report);
+            // Only drop it if no newer heartbeat replaced it meanwhile; if one
+            // did, the website now has this much of the run.
+            let sent = batch.iter().find(|b| b.session_id == r.session_id);
+            let unchanged = sent == pending.get(&r.session_id).map(|q| &q.report);
             if unchanged {
                 pending.remove(&r.session_id);
+            } else if let (Some(s), Some(q)) = (sent, pending.get_mut(&r.session_id)) {
+                if r.ok {
+                    q.acked_active = q.acked_active.max(s.active_seconds);
+                }
             }
         }
         save_pending(&state, &pending);
@@ -224,13 +245,17 @@ pub async fn active_seconds(state: &AppState) -> HashMap<String, u64> {
         .map(|g| (g.game_id.clone(), g.active_seconds))
         .collect();
     let _g = PENDING_LOCK.lock().unwrap();
-    for q in load_pending(state)
-        .values()
-        .filter(|q| q.user_id == user_id)
-    {
-        *out.entry(q.report.game_id.clone()).or_default() += q.report.active_seconds;
-    }
+    add_unsent(&mut out, load_pending(state).values().filter(|q| q.user_id == user_id));
     out
+}
+
+/// The website's totals plus what queued reports add (each run's running
+/// total less what the website already has of it, so a run whose earlier
+/// heartbeat was accepted isn't counted twice while a newer one waits).
+fn add_unsent<'a>(out: &mut HashMap<String, u64>, pending: impl Iterator<Item = &'a Queued>) {
+    for q in pending {
+        *out.entry(q.report.game_id.clone()).or_default() += unsent_active(q);
+    }
 }
 
 /// Gold mined per game (grams) for the signed-in player, as of the last totals fetched by `active_seconds`.
@@ -248,6 +273,46 @@ pub async fn current_user(state: &AppState) -> Option<String> {
 /// Forget the cached totals (sign-out / account switch).
 pub fn clear_cache() {
     TOTALS.lock().unwrap().clear();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn q(session: &str, active: u64, acked: u64) -> Queued {
+        Queued {
+            user_id: "u".into(),
+            report: PlaytimeReport {
+                game_id: "dirt-simulator".into(),
+                session_id: session.into(),
+                started_at: "2026-11-27T10:00:00Z".into(),
+                active_seconds: active,
+                total_seconds: active,
+                ended: false,
+            },
+            acked_active: acked,
+        }
+    }
+
+    #[test]
+    fn queued_heartbeat_adds_only_what_the_website_lacks() {
+        // The website has 2 h of finished runs plus 5 min of this run (its first heartbeat);
+        // the 10-minute heartbeat is queued (offline): 10 min of this run in all, not 15.
+        let mut out = HashMap::from([("dirt-simulator".to_string(), 7200 + 300)]);
+        let pending = [q("run-a", 600, 300)];
+        add_unsent(&mut out, pending.iter());
+        assert_eq!(out["dirt-simulator"], 7200 + 600);
+    }
+
+    #[test]
+    fn never_sent_run_counts_whole_and_queue_files_from_older_launchers_read() {
+        let mut out = HashMap::new();
+        let pending = [q("run-b", 900, 0), q("run-c", 100, 400)];
+        add_unsent(&mut out, pending.iter());
+        assert_eq!(out["dirt-simulator"], 900, "a run never sent counts whole; acked above it adds nothing");
+        let old: Queued = serde_json::from_str(r#"{"user_id":"u","report":{"game_id":"g","session_id":"s","started_at":"x","active_seconds":5,"total_seconds":5,"ended":true}}"#).unwrap();
+        assert_eq!(old.acked_active, 0);
+    }
 }
 
 mod activity {

@@ -580,6 +580,12 @@ impl ApiClient {
         self.get("/v1/playtime", Some(at)).await
     }
 
+    /// The signed-in player's own stats per game (hours played, Sandbox and
+    /// Rags to Riches gold recovered): `GET /v1/me/stats`, passed to the UI as is.
+    pub async fn me_stats(&self, at: &str) -> Result<serde_json::Value, ApiError> {
+        self.get("/v1/me/stats", Some(at)).await
+    }
+
     /// Report runs (one or several queued while offline); returns the
     /// updated totals and which reports were accepted.
     pub async fn post_playtime(

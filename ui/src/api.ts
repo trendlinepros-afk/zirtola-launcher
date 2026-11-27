@@ -78,6 +78,7 @@ export interface ActiveDevice {
 
 export type { PrereqItem } from "./requirements";
 import type { FriendsList, GameInvite, Inbox } from "./friends";
+import type { PlayerStats } from "./stats";
 import type { PrereqItem } from "./requirements";
 import type { Channel } from "./channels";
 
@@ -212,6 +213,8 @@ export const api = {
   socialInvite: (userId: string, gameId: string) => invoke<{ invite: GameInvite }>("social_invite", { userId, gameId }),
   socialInviteAction: (id: string, action: "accept" | "decline" | "cancel") => invoke<{ invite: GameInvite }>("social_invite_action", { id, action }),
   deactivateDevice: (activationId: string) => invoke<void>("deactivate_device", { activationId }),
+  /** The signed-in player's hours and gold recovered per game (the website's counted totals). */
+  playerStats: () => invoke<PlayerStats>("player_stats"),
   changelog: (gameId: string) => invoke<{ game_id: string; entries: ChangelogEntry[] }>("game_changelog", { gameId }),
   setBranch: (gameId: string, branch: Channel) => invoke<void>("set_branch", { gameId, branch }),
   license: (gameId: string) => invoke<LicenseInfo>("game_license", { gameId }),

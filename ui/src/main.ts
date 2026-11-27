@@ -33,6 +33,7 @@ import { PromptMemo, entriesBetween, gamePromptKind, requiredGameText, requiredL
 import { parseNotes } from "./notes";
 import { channelOptions, channelPill, currentChannel, switchedText } from "./channels";
 import { blocking, installable, installLine, playBlockedReason } from "./requirements";
+import { gramsValue, hoursValue, ouncesValue, ragsNote, statsFor, type PlayerStats } from "./stats";
 
 // Open a website link; on failure (no URL yet, browser blocked) tell the player.
 function openSite(url: string | null | undefined, what: string) {
@@ -74,6 +75,10 @@ const S = {
   inbox: null as Inbox | null,
   invitesSeen: new Set<string>(),
   friendsError: null as string | null,
+  // The stats panel (GET /v1/me/stats): the website's answer, and whether it's being fetched / couldn't be.
+  stats: null as PlayerStats | null,
+  statsLoading: false,
+  statsError: false,
 };
 
 // ------------------------------------------------------------------ dom helpers
@@ -307,6 +312,8 @@ async function signOut() {
   await api.signOut();
   S.me = null;
   S.library = [];
+  S.stats = null;
+  S.statsError = false;
   S.friends = null;
   S.inbox = null;
   S.invitesSeen.clear();
@@ -344,8 +351,9 @@ function hero(lg: LibraryGame) {
   const p = S.progress.get(g.id);
   const inst = lg.install;
   const meta: string[] = [];
-  if (S.me && (lg.owned || lg.hours_played > 0)) meta.push(fmt.hoursPlayed(lg.hours_played));
-  if (S.me && lg.gold_mined_g != null && lg.gold_mined_g > 0) meta.push(fmt.goldMined(lg.gold_mined_g));
+  const showStats = Boolean(S.me) && (lg.owned || lg.hours_played > 0);
+  // (hours and gold are in the stats panel; a game without career stats keeps its hours on this line)
+  if (S.me && !showStats && lg.hours_played > 0) meta.push(fmt.hoursPlayed(lg.hours_played));
   if (inst?.version) meta.push(`Installed ${inst.version}`);
   if (inst?.update_available && inst.latest_version) meta.push(`Update ${inst.latest_version} ${inst.update_required ? "required" : "available"}`);
   if (!inst && g.install_size) meta.push(`${fmt.bytes(g.install_size)} download`);
@@ -381,10 +389,58 @@ function hero(lg: LibraryGame) {
       h("p", { class: "tagline" }, g.tagline),
       h("p", { class: "desc" }, g.description),
       meta.length ? h("p", { class: "meta" }, meta.join("  ·  ")) : null,
+      showStats ? statsPanel(lg) : null,
       requirementsLine(g),
       lg.job || p ? progressPanel(lg, p) : actions(lg),
     ),
   );
+}
+
+// Hours played, and the gold recovered in each mode, for the signed-in player: the website's totals (the same as their
+// profile), fetched with the library. Before the first answer the hours come from the library; offline, the last answer
+// stays, marked as not current.
+function statsPanel(lg: LibraryGame) {
+  const s = statsFor(S.stats, lg.game.id);
+  const known = S.stats !== null;
+  const hours = known ? s.hours : lg.hours_played;
+  const tile = (key: string, label: string, value: string, note: string, opts: { cls?: string; title?: string } = {}) =>
+    h(
+      "div",
+      { class: `stat ${opts.cls ?? ""}`, "data-stat": key, title: opts.title },
+      h("span", { class: "stat-label" }, label),
+      h("strong", { class: `stat-value ${known || key === "hours" ? "" : "pending"}` }, value),
+      h("span", { class: "stat-note" }, note),
+    );
+  const gold = (g: number) => (known ? gramsValue(g) : "—");
+  return h(
+    "div",
+    { class: `stats-panel ${S.statsLoading && !known ? "loading" : ""}`, "data-id": "stats-panel" },
+    tile("hours", "Hours played", hoursValue(hours), s.last_played_at ? `Last played ${new Date(s.last_played_at).toLocaleDateString(undefined, { month: "short", day: "numeric" })}` : "Counted while you play", {
+      title: "Time in a site, not paused, with someone at the controls (quarter hours, rounded down)",
+    }),
+    tile("rags-gold", "R2R gold recovered", gold(s.rags.gold_recovered_g), known ? `${ouncesValue(s.rags.gold_recovered_ozt)}  ·  ${ragsNote(s.rags)}` : " ", {
+      cls: "gold",
+      title: "Rags to Riches: gold banked over every run you've played",
+    }),
+    tile("sandbox-gold", "Sandbox gold recovered", gold(s.sandbox.gold_recovered_g), known ? ouncesValue(s.sandbox.gold_recovered_ozt) : " ", {
+      cls: "gold",
+      title: "Sandbox: gold banked on your Sandbox sites",
+    }),
+    S.statsError ? h("span", { class: "stats-stale" }, known ? "Not up to date: couldn't reach zirtola.com" : "Couldn't load your stats") : null,
+  );
+}
+
+async function loadStats() {
+  if (!S.me || S.statsLoading) return;
+  S.statsLoading = true;
+  try {
+    S.stats = await api.playerStats();
+    S.statsError = false;
+  } catch {
+    S.statsError = true;
+  }
+  S.statsLoading = false;
+  render();
 }
 
 function progressPanel(lg: LibraryGame, p?: JobProgress) {
@@ -1122,6 +1178,7 @@ async function loadLibrary() {
     handleError(e);
   }
   render();
+  void loadStats();
 }
 
 // ------------------------------------------------------------------ modals

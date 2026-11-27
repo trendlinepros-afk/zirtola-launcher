@@ -65,6 +65,36 @@ function playtimeTotals(acct) {
   return { hours_step: 0.25, games: Object.values(by).map((g) => ({ ...g, hours: Math.floor(g.active_seconds / 900) / 4 })) };
 }
 
+// GET /v1/me/stats (the website's docs/LAUNCHER_API.md, "Player stats"): the hours above, and gold from
+// fixtures.player_stats[account][game] (MOCK_STATS_GOLD=0 leaves it out, as for a new player).
+const OZT = 31.1034768;
+function modeGold(g = {}) {
+  const r = (n) => Math.round((n || 0) * 1000) / 1000;
+  const o = (n) => Math.round(((n || 0) / OZT) * 1e6) / 1e6;
+  return { gold_recovered_g: r(g.recovered), gold_recovered_ozt: o(g.recovered), gold_mined_g: r(g.mined), gold_mined_ozt: o(g.mined) };
+}
+function playerStats(acct) {
+  const hours = playtimeTotals(acct).games;
+  const gold = process.env.MOCK_STATS_GOLD === "0" ? {} : fixtures.player_stats?.[acct] || {};
+  const ids = new Set([...hours.map((g) => g.game_id), ...Object.keys(gold)]);
+  const games = [...ids].map((id) => {
+    const h = hours.find((g) => g.game_id === id) || { active_seconds: gold[id]?.active_seconds || 0, last_played_at: null };
+    const gd = gold[id] || {};
+    const runs = gd.rags_runs || [];
+    const cur = runs.find((x) => x.current) || null;
+    const sum = (k) => runs.reduce((n, x) => n + (x[k] || 0), 0);
+    return {
+      game_id: id, title: game(id)?.title || id, active_seconds: h.active_seconds, hours: Math.floor(h.active_seconds / 900) / 4,
+      last_played_at: h.last_played_at || gd.last_played_at || null,
+      sandbox: modeGold(gd.sandbox),
+      rags: { ...modeGold({ recovered: sum("recovered"), mined: sum("mined") }), runs: runs.length,
+        current_run: cur ? { ...modeGold(cur), run_id: cur.run_id, started_at: cur.started_at } : null },
+    };
+  });
+  const secs = games.reduce((n, g) => n + g.active_seconds, 0);
+  return { hours_step: 0.25, total: { active_seconds: secs, hours: Math.floor(secs / 900) / 4 }, games };
+}
+
 const now = () => Math.floor(Date.now() / 1000);
 const account = (id) => fixtures.accounts.find((a) => a.id === id);
 const game = (id) => fixtures.games.find((g) => g.id === id);
@@ -676,6 +706,7 @@ const server = http.createServer(async (req, res) => {
         return send(res, 200, { ok: true });
       }
       if (req.method === "GET" && p === "/v1/playtime") return send(res, 200, playtimeTotals(acct));
+      if (req.method === "GET" && p === "/v1/me/stats") return send(res, 200, playerStats(acct));
       if (req.method === "POST" && p === "/v1/playtime") {
         const body = await readBody(req);
         const reports = Array.isArray(body.sessions) ? body.sessions.slice(0, 50) : [body];

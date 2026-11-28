@@ -158,6 +158,12 @@ fn installed_vcrt() -> Option<(u32, u32, u32)> {
     None
 }
 
+/// The VC++ runtime the games need is installed (what an Unreal bootstrap would otherwise install before starting
+/// the game; see ue_launch.rs).
+pub fn vcrt_ok() -> bool {
+    !simulated_missing("vcredist") && installed_vcrt().is_some_and(|v| v >= MIN_VCRT)
+}
+
 fn vcredist_item(input: &CheckInput) -> Item {
     let found = if simulated_missing("vcredist") { None } else { installed_vcrt() };
     let ok = found.is_some_and(|v| v >= MIN_VCRT);

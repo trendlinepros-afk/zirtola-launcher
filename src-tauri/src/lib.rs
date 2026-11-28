@@ -14,6 +14,7 @@ mod saves;
 mod social;
 mod startup;
 mod state;
+mod ue_launch;
 
 use tauri::{Emitter, Manager};
 

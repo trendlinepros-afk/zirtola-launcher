@@ -337,19 +337,11 @@ impl AppState {
 
     /// Crash folders the player already decided about (sent or dismissed).
     pub fn crash_seen(&self) -> std::collections::HashSet<String> {
-        std::fs::read(self.data_dir.join("crash-seen.json"))
-            .ok()
-            .and_then(|b| serde_json::from_slice(&b).ok())
-            .unwrap_or_default()
+        crate::crash::read_seen(&self.data_dir)
     }
 
     pub fn mark_crash_seen(&self, key: &str) {
-        let mut seen = self.crash_seen();
-        seen.insert(key.to_string());
-        let _ = std::fs::write(
-            self.data_dir.join("crash-seen.json"),
-            serde_json::to_vec(&seen).unwrap_or_default(),
-        );
+        crate::crash::add_seen(&self.data_dir, key)
     }
 
     /// Non-identifying device label for the activations list ("Windows 11 Pro · RTX 3070").

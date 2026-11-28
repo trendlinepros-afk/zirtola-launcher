@@ -181,12 +181,48 @@ pub fn launch_with_env_args(
     if !exe.is_file() {
         anyhow::bail!("game executable is missing; run Verify to repair the install");
     }
-    let wd = match &m.launch.working_dir {
+    Ok(launch_target(root, m, &LaunchTarget { exe, lead_args: vec![] }, session_token, api_base, extra_env, extra_args)?)
+}
+
+/// The program actually started for a game: normally the manifest's executable, but the launcher may start the
+/// program an Unreal bootstrap would start (the `-Shipping` exe) itself, with the arguments the bootstrap puts
+/// before the player's (see the launcher's `ue_launch.rs`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LaunchTarget {
+    pub exe: PathBuf,
+    /// Arguments before the manifest's own (the bootstrap's built-in arguments).
+    pub lead_args: Vec<String>,
+}
+
+/// The working directory the manifest asks for: its `working_dir`, else the manifest executable's folder. A
+/// bootstrap passes its own working directory on to the program it starts, so a [`LaunchTarget`] that stands in
+/// for the bootstrap runs in this same folder.
+pub fn working_dir(root: &Path, m: &Manifest) -> anyhow::Result<PathBuf> {
+    Ok(match &m.launch.working_dir {
         Some(w) => file_path(root, w)?,
-        None => exe.parent().unwrap_or(root).to_path_buf(),
-    };
-    let mut cmd = std::process::Command::new(&exe);
-    cmd.args(&m.launch.args)
+        None => {
+            let exe = file_path(root, &m.launch.executable)?;
+            exe.parent().unwrap_or(root).to_path_buf()
+        }
+    })
+}
+
+/// Start `target` with the manifest's arguments, `-zirtola`, `extra_args`, the session token and ids in its
+/// environment and the manifest's working directory. Returns the spawn error as an `io::Error` so the caller can
+/// read the Windows error code (`raw_os_error`).
+pub fn launch_target(
+    root: &Path,
+    m: &Manifest,
+    target: &LaunchTarget,
+    session_token: &str,
+    api_base: &str,
+    extra_env: &[(&str, &str)],
+    extra_args: &[String],
+) -> std::io::Result<std::process::Child> {
+    let wd = working_dir(root, m).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidInput, format!("{e:#}")))?;
+    let mut cmd = std::process::Command::new(&target.exe);
+    cmd.args(&target.lead_args)
+        .args(&m.launch.args)
         .arg("-zirtola")
         .args(extra_args)
         .current_dir(wd)
@@ -197,7 +233,7 @@ pub fn launch_with_env_args(
     for (k, v) in extra_env {
         cmd.env(k, v);
     }
-    Ok(cmd.spawn()?)
+    cmd.spawn()
 }
 
 #[cfg(all(test, windows))]
@@ -242,5 +278,62 @@ mod launch_tests {
         ] {
             assert!(env.lines().any(|l| l.trim() == want), "missing {want} in {env}");
         }
+    }
+
+    /// A launch target that stands in for a bootstrap gets the bootstrap's own arguments first, then the
+    /// manifest's, and runs in the manifest's working directory (the bootstrap's), not its own folder.
+    #[test]
+    fn launch_target_puts_lead_args_first_and_keeps_the_working_dir() {
+        let dir = tempfile::tempdir().unwrap();
+        let sub = dir.path().join("Proj").join("Binaries");
+        std::fs::create_dir_all(&sub).unwrap();
+        std::fs::write(dir.path().join("boot.cmd"), "@rem bootstrap stand-in
+").unwrap();
+        std::fs::write(sub.join("real.cmd"), "@echo %* > \"%~dp0args.txt\"
+@cd > \"%~dp0cwd.txt\"
+").unwrap();
+        let m = Manifest {
+            schema: 1,
+            game_id: "dirt-simulator".into(),
+            version: "0.6.0".into(),
+            build_id: "test".into(),
+            platform: "win64".into(),
+            created_at: "2026-10-27T00:00:00Z".into(),
+            launch: LaunchSpec { executable: "boot.cmd".into(), args: vec!["-windowed".into()], working_dir: None },
+            total_size: 0,
+            files: vec![],
+        };
+        let target = LaunchTarget { exe: sub.join("real.cmd"), lead_args: vec!["Proj".into()] };
+        let mut child = launch_target(dir.path(), &m, &target, "t", "http://x", &[], &["-nosplash".into()]).unwrap();
+        assert!(child.wait().unwrap().success());
+        let args = std::fs::read_to_string(sub.join("args.txt")).unwrap();
+        assert_eq!(args.trim(), "Proj -windowed -zirtola -nosplash");
+        let cwd = std::fs::read_to_string(sub.join("cwd.txt")).unwrap();
+        assert_eq!(
+            std::fs::canonicalize(cwd.trim()).unwrap(),
+            std::fs::canonicalize(dir.path()).unwrap()
+        );
+    }
+
+    /// A missing target fails with Windows' own error code (2), which the launcher turns into advice.
+    #[test]
+    fn a_missing_target_reports_the_windows_error_code() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("boot.cmd"), "@rem
+").unwrap();
+        let m = Manifest {
+            schema: 1,
+            game_id: "dirt-simulator".into(),
+            version: "0.6.0".into(),
+            build_id: "test".into(),
+            platform: "win64".into(),
+            created_at: "2026-10-27T00:00:00Z".into(),
+            launch: LaunchSpec { executable: "boot.cmd".into(), args: vec![], working_dir: None },
+            total_size: 0,
+            files: vec![],
+        };
+        let target = LaunchTarget { exe: dir.path().join("nope.exe"), lead_args: vec![] };
+        let err = launch_target(dir.path(), &m, &target, "t", "http://x", &[], &[]).unwrap_err();
+        assert_eq!(err.raw_os_error(), Some(2));
     }
 }

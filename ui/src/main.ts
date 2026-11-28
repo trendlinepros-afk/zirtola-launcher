@@ -27,6 +27,7 @@ import { icons, keyArt, logoMark } from "./art";
 import * as fmt from "./format";
 import { focusFirst, onGamepadActive, onNavAction } from "./nav";
 import { buyUrl, openLink, storeUrl } from "./links";
+import { launchBlocked, reportTitle, type LaunchHelp } from "./launch-help";
 import { belowMinimum, needsRecheck, runStartupChecks } from "./startup";
 import { MULTIPLAYER_GAMES, STATUS_LABEL, badgeCount, hostLine, joinLinkInvite, newIncoming, statusText, type Friend, type FriendsList, type GameInvite, type Inbox } from "./friends";
 import { PromptMemo, entriesBetween, gamePromptKind, requiredGameText, requiredLauncherText } from "./updates";
@@ -845,7 +846,9 @@ async function launch(g: CatalogGame) {
     await api.launch(g.id, g.title);
     toast(`Starting ${g.title}…`);
   } catch (e) {
-    if (errorCode(e) === "device_conflict") deviceConflictDialog(g, e as CmdError);
+    const blocked = launchBlocked<CrashCandidate>(e);
+    if (blocked) launchBlockedDialog(g, blocked.help, blocked.report);
+    else if (errorCode(e) === "device_conflict") deviceConflictDialog(g, e as CmdError);
     else if (errorCode(e) === "update_required") {
       // The website refused an install older than a required release.
       await loadLibrary();
@@ -854,6 +857,28 @@ async function launch(g: CatalogGame) {
       else toast(errorMessage(e), "error");
     } else handleError(e);
   }
+}
+
+// Windows refused to start the game (antivirus, Smart App Control, a missing file): what happened, the steps, the
+// website's help page, then the report naming Windows' error code if crash reports are offered.
+function launchBlockedDialog(g: CatalogGame, help: LaunchHelp, report: CrashCandidate | null) {
+  const close = modal(
+    help.title,
+    h(
+      "div",
+      { "data-id": "launch-blocked" },
+      h("p", {}, help.message),
+      h("ol", { class: "steps" }, ...help.steps.map((s) => h("li", {}, s))),
+      h("p", { class: "small muted" }, `${g.title} · Windows error ${help.code}`),
+      h(
+        "div",
+        { class: "modal-actions" },
+        help.help_url ? btn("launch-help", "Open the help page", () => void openSite(help.help_url, "help page"), { cls: "ghost" }) : null,
+        btn("launch-blocked-ok", "OK", () => close(), { cls: "primary" }),
+      ),
+    ),
+    { onClose: () => { if (report) queueCrash(report); } },
+  );
 }
 
 // One PC per licence: the server refused this PC because another one is
@@ -1518,11 +1543,11 @@ function crashDialog(c: CrashCandidate) {
     ? c.files.map((f) => h("li", {}, `${f.name} (${fmt.bytes(f.size)})`))
     : [h("li", {}, c.exit_code != null ? `The game exited with code ${c.exit_code}; no crash folder was found.` : "No crash files found.")];
   const close = modal(
-    `${title} crashed`,
+    reportTitle(title, c),
     h(
       "div",
       {},
-      h("p", { class: "muted" }, c.error ? `"${c.error}"` : "The game closed unexpectedly."),
+      h("p", { class: "muted" }, c.error ? `"${c.error}"` : c.launch_failed ? "Windows didn't start the game." : "The game closed unexpectedly."),
       h("p", {}, "Send a crash report to the studio? It helps find and fix the problem."),
       h("p", { class: "small muted" }, "The report contains:"),
       h(

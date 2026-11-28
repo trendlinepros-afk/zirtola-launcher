@@ -252,6 +252,8 @@ export interface CrashCandidate {
   error: string;
   files: { name: string; size: number }[];
   detected_at: string;
+  /** Windows refused to start the game; exit_code is Windows' error code. */
+  launch_failed?: boolean;
 }
 
 /** Fired after playtime reached the website (new totals are available). */

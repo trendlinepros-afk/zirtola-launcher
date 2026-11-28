@@ -9,7 +9,7 @@
 //! At start-up it also offers recent crash folders it has not seen yet.
 
 use serde::Serialize;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -39,6 +39,8 @@ pub struct CrashCandidate {
     pub error: String,
     pub files: Vec<CrashFile>,
     pub detected_at: String,
+    /// Windows refused to start the game (the exit code is Windows' error code); see ue_launch.rs.
+    pub launch_failed: bool,
     #[serde(skip)]
     pub dir: Option<PathBuf>,
     /// The game's own log from that run, sent when there is no crash folder (a bad exit UE didn't catch).
@@ -297,3 +299,151 @@ pub fn seen_key(dir: &Path) -> String {
         .to_string_lossy()
         .to_string()
 }
+
+// ---------------------------------------------------------------- decided crash folders
+
+/// The file listing crash folders the player already decided about (sent or declined).
+pub fn seen_file(data_dir: &Path) -> PathBuf {
+    data_dir.join("crash-seen.json")
+}
+
+pub fn read_seen(data_dir: &Path) -> HashSet<String> {
+    std::fs::read(seen_file(data_dir))
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default()
+}
+
+pub fn add_seen(data_dir: &Path, key: &str) {
+    let mut seen = read_seen(data_dir);
+    if seen.insert(key.to_string()) {
+        let _ = std::fs::write(seen_file(data_dir), serde_json::to_vec(&seen).unwrap_or_default());
+    }
+}
+
+fn dir_key(c: &CrashCandidate) -> Option<String> {
+    c.dir.as_deref().map(seen_key)
+}
+
+/// The player decided about the report `id` (sent it, or declined it): it leaves the pending list together with
+/// any other pending report for the same crash folder, and that folder is never offered again.
+pub fn decide(data_dir: &Path, pending: &mut HashMap<String, CrashCandidate>, id: &str) -> Option<CrashCandidate> {
+    let c = pending.remove(id)?;
+    if let Some(key) = dir_key(&c) {
+        pending.retain(|_, o| dir_key(o).as_deref() != Some(key.as_str()));
+        add_seen(data_dir, &key);
+    }
+    Some(c)
+}
+
+/// A report already pending for this crash folder (so start-up doesn't offer the same folder twice).
+pub fn pending_for(pending: &HashMap<String, CrashCandidate>, dir: &Path) -> Option<CrashCandidate> {
+    let key = seen_key(dir);
+    pending.values().find(|c| dir_key(c).as_deref() == Some(key.as_str())).cloned()
+}
+
+/// The summary a report carries when there is no crash folder to read one from: why the game didn't start, or
+/// the bootstrap's "couldn't start" exit. With a crash folder the website reads UE's own error message.
+pub fn report_summary(c: &CrashCandidate) -> Option<String> {
+    (c.dir.is_none() && !c.error.is_empty()).then(|| c.error.clone())
+}
+
+#[cfg(test)]
+mod decided_tests {
+    use super::*;
+
+    fn cand(id: &str, dir: Option<PathBuf>, version: &str) -> CrashCandidate {
+        CrashCandidate {
+            id: id.into(),
+            game_id: "dirt-simulator".into(),
+            game_title: "Dirt Digger".into(),
+            game_version: version.into(),
+            build_id: String::new(),
+            exit_code: None,
+            error: String::new(),
+            files: vec![],
+            detected_at: String::new(),
+            launch_failed: false,
+            dir,
+            game_log: None,
+        }
+    }
+
+    /// Start-up offer, then Send: the folder is marked decided and the next start-up (any installed version)
+    /// doesn't offer it again. One hang was stored 8 times under 8 versions before this.
+    #[test]
+    fn a_sent_crash_folder_is_not_offered_again() {
+        let data = tempfile::tempdir().unwrap();
+        let crashes = tempfile::tempdir().unwrap();
+        let folder = crashes.path().join("UECC-Windows-ABC_0000");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("CrashContext.runtime-xml"), "<x/>").unwrap();
+        let roots = vec![crashes.path().to_path_buf()];
+        let week_ago = SystemTime::now() - Duration::from_secs(7 * 86_400);
+
+        // first start-up: offered
+        let found = new_crash_dirs(&roots, week_ago, &read_seen(data.path()));
+        assert_eq!(found, vec![folder.clone()]);
+        let mut pending = HashMap::new();
+        pending.insert("a".to_string(), cand("a", Some(folder.clone()), "0.4.25"));
+        // a second offer of the same folder in the same run is the same report
+        assert_eq!(pending_for(&pending, &folder).map(|c| c.id), Some("a".to_string()));
+        pending.insert("b".to_string(), cand("b", Some(folder.clone()), "0.4.25"));
+
+        // sent (upload succeeded): decided
+        let sent = decide(data.path(), &mut pending, "a").unwrap();
+        assert_eq!(sent.id, "a");
+        assert!(pending.is_empty(), "the duplicate for the same folder is gone too");
+
+        // next start-up, after an update to another version: nothing to offer
+        assert!(new_crash_dirs(&roots, week_ago, &read_seen(data.path())).is_empty());
+    }
+
+    /// Declining ("Don't send", closing the dialog) also stops the offer.
+    #[test]
+    fn a_declined_crash_folder_is_not_offered_again() {
+        let data = tempfile::tempdir().unwrap();
+        let crashes = tempfile::tempdir().unwrap();
+        let folder = crashes.path().join("UECC-Windows-DEF_0000");
+        std::fs::create_dir_all(&folder).unwrap();
+        let other = crashes.path().join("UECC-Windows-GHI_0000");
+        std::fs::create_dir_all(&other).unwrap();
+        let roots = vec![crashes.path().to_path_buf()];
+        let week_ago = SystemTime::now() - Duration::from_secs(7 * 86_400);
+        let mut pending = HashMap::new();
+        pending.insert("d".to_string(), cand("d", Some(folder.clone()), "0.4.26"));
+        pending.insert("o".to_string(), cand("o", Some(other.clone()), "0.4.26"));
+        decide(data.path(), &mut pending, "d").unwrap();
+        assert_eq!(pending.keys().collect::<Vec<_>>(), vec!["o"], "other folders stay pending");
+        assert_eq!(new_crash_dirs(&roots, week_ago, &read_seen(data.path())), vec![other]);
+        // deciding again (a second click, or an id that is gone) changes nothing
+        assert!(decide(data.path(), &mut pending, "d").is_none());
+    }
+
+    /// A report without a crash folder (a bad exit) has nothing to mark, and decided keys survive a restart.
+    #[test]
+    fn decisions_without_a_folder_and_across_restarts() {
+        let data = tempfile::tempdir().unwrap();
+        let mut pending = HashMap::new();
+        pending.insert("x".to_string(), cand("x", None, "0.4.26"));
+        assert!(decide(data.path(), &mut pending, "x").is_some());
+        assert!(read_seen(data.path()).is_empty());
+        add_seen(data.path(), "UECC-1");
+        add_seen(data.path(), "UECC-2");
+        add_seen(data.path(), "UECC-1");
+        let seen = read_seen(data.path());
+        assert_eq!(seen.len(), 2);
+        assert!(seen.contains("UECC-1") && seen.contains("UECC-2"));
+    }
+
+    #[test]
+    fn summary_only_without_a_crash_folder() {
+        let mut c = cand("x", None, "0.4.26");
+        assert_eq!(report_summary(&c), None);
+        c.error = "Windows blocked the game: antivirus (Windows error 225)".into();
+        assert_eq!(report_summary(&c).as_deref(), Some("Windows blocked the game: antivirus (Windows error 225)"));
+        c.dir = Some(PathBuf::from("C:/x/UECC-1"));
+        assert_eq!(report_summary(&c), None);
+    }
+}
+

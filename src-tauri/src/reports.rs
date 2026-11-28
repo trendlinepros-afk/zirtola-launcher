@@ -108,6 +108,11 @@ fn candidate(
             .unwrap_or_default()
             .as_millis()
     );
+    let mut error = dir.as_deref().map(crash::error_message).unwrap_or_default();
+    if dir.is_none() && exit_code == Some(crate::ue_launch::BOOTSTRAP_COULD_NOT_START) {
+        // started through the bootstrap (the fallback), which could not start the game: Windows' code is lost
+        error = crate::ue_launch::launch_help(crate::ue_launch::BOOTSTRAP_COULD_NOT_START, "", None).reason;
+    }
     CrashCandidate {
         id,
         game_id: m.game_id.clone(),
@@ -115,12 +120,33 @@ fn candidate(
         game_version: m.version.clone(),
         build_id: m.build_id.clone(),
         exit_code,
-        error: dir.as_deref().map(crash::error_message).unwrap_or_default(),
+        error,
         files: dir.as_deref().map(crash::files_of).unwrap_or_default(),
         detected_at: now_rfc3339(),
+        launch_failed: false,
         dir,
         game_log: None,
     }
+}
+
+/// Windows refused to start the game: a report naming Windows' error code (as the exit code) and the reason, if
+/// the player has crash reports offered. Returned for the launcher's "couldn't start" dialog to offer after its
+/// advice.
+pub async fn launch_failure(
+    app: &AppHandle,
+    m: &Manifest,
+    title: &str,
+    help: &crate::ue_launch::LaunchHelp,
+) -> Option<CrashCandidate> {
+    let state = app.state::<AppState>();
+    if !state.settings.lock().await.offer_crash_reports {
+        return None;
+    }
+    let mut c = candidate(m, title, Some(help.code), None);
+    c.error = help.reason.clone();
+    c.launch_failed = true;
+    state.crashes.lock().unwrap().insert(c.id.clone(), c.clone());
+    Some(c)
 }
 
 /// Wait for a game the launcher started; if it crashed, offer a report.
@@ -240,6 +266,13 @@ pub async fn pending_crashes(app: &AppHandle) -> Vec<CrashCandidate> {
             .into_iter()
             .next()
         {
+            // already offered in this run (start-up offers run again after signing in): the same report, not a
+            // second one with a new id
+            let already = crash::pending_for(&state.crashes.lock().unwrap(), &dir);
+            if let Some(c) = already {
+                out.push(c);
+                continue;
+            }
             let title = m.game_id.clone();
             let c = candidate(&m, &title, None, Some(dir));
             state
@@ -285,7 +318,7 @@ pub async fn send(app: &AppHandle, id: &str, comment: &str) -> CmdResult<String>
     } else {
         serde_json::json!({})
     };
-    let meta = serde_json::json!({
+    let mut meta = serde_json::json!({
         "source": "launcher",
         "game_id": c.game_id,
         "game_version": c.game_version,
@@ -297,6 +330,9 @@ pub async fn send(app: &AppHandle, id: &str, comment: &str) -> CmdResult<String>
         "crash_guid": c.dir.as_deref().map(crash::seen_key).unwrap_or_default(),
         "hardware": hw,
     });
+    if let Some(s) = crash::report_summary(&c) {
+        meta["summary"] = serde_json::Value::String(s);
+    }
     let id_on_server = state
         .authed(|at| {
             let api = state.api.clone();
@@ -305,14 +341,14 @@ pub async fn send(app: &AppHandle, id: &str, comment: &str) -> CmdResult<String>
             async move { api.post_crash(&at, &meta, zip).await }
         })
         .await?;
-    state.crashes.lock().unwrap().remove(id);
+    // uploaded: this crash folder is decided and never offered again (also not at the next start-up, under
+    // whatever version is installed by then)
+    crash::decide(&state.data_dir, &mut state.crashes.lock().unwrap(), id);
     Ok(id_on_server)
 }
 
+/// "Don't send", or the dialog closed without sending: the folder is decided too.
 pub fn dismiss(app: &AppHandle, id: &str) {
     let state = app.state::<AppState>();
-    let removed = state.crashes.lock().unwrap().remove(id);
-    if let Some(d) = removed.and_then(|c| c.dir) {
-        state.mark_crash_seen(&crash::seen_key(&d));
-    }
+    crash::decide(&state.data_dir, &mut state.crashes.lock().unwrap(), id);
 }

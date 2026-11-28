@@ -571,12 +571,52 @@ pub async fn launch_game(
             env.push(("ZIRTOLA_JOIN_TICKET", t));
         }
     }
-    let child = install::launch_with_env_args(&root, &m, &token.token, state.api.base(), &env, &args)
-        .map_err(|e| CmdError::new("launch_failed", format!("{e:#}")))?;
     let title = title.unwrap_or_else(|| m.game_id.clone());
+    // An Unreal game is started past its bootstrap when possible, so a refusal from Windows comes back with its real
+    // error code instead of the bootstrap's 9005 (ue_launch.rs).
+    let target = match crate::ue_launch::direct_target(&root, &m) {
+        Some(t) => t,
+        None => {
+            let exe = install::file_path(&root, &m.launch.executable)?;
+            if !exe.is_file() {
+                return Err(CmdError::new(
+                    "launch_failed",
+                    "The game's program is missing. Press Verify and repair files, then Play.",
+                ));
+            }
+            install::LaunchTarget { exe, lead_args: vec![] }
+        }
+    };
+    let child = match install::launch_target(&root, &m, &target, &token.token, state.api.base(), &env, &args) {
+        Ok(c) => c,
+        Err(e) => return Err(launch_refused(&app, &state, &m, &title, &target.exe, e).await),
+    };
     let user_id = crate::playtime::current_user(&state).await;
     crate::reports::watch_game(app, child, root, m, title, user_id, play_session_id);
     Ok(())
+}
+
+/// Windows refused to start the game: plain advice for the player (code "launch_blocked", the advice in
+/// `details.help`) and, when crash reports are offered, a report naming Windows' error code (`details.report`).
+async fn launch_refused(
+    app: &AppHandle,
+    state: &AppState,
+    m: &zirtola_core::manifest::Manifest,
+    title: &str,
+    exe: &std::path::Path,
+    e: std::io::Error,
+) -> CmdError {
+    let Some(code) = e.raw_os_error() else {
+        return CmdError::new("launch_failed", format!("The game couldn't start: {e}"));
+    };
+    let exe_name = exe.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    let help = crate::ue_launch::launch_help(code, &exe_name, crate::ue_launch::help_url(state.api.base()));
+    log::warn!("game did not start: {} ({e})", help.reason);
+    crate::startup::note(format!("game did not start: {}", help.reason));
+    let report = crate::reports::launch_failure(app, m, title, &help).await;
+    let mut err = CmdError::new("launch_blocked", format!("{} {}", help.title, help.message));
+    err.details = Some(serde_json::json!({ "help": help, "report": report }));
+    err
 }
 
 // ---------------------------------------------------------------- devices, channels, changelog

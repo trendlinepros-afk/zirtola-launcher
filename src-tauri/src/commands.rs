@@ -654,14 +654,81 @@ pub async fn game_license(state: State<'_, AppState>, game_id: String) -> CmdRes
 
 /// The stats panel: the signed-in player's hours and gold recovered per game,
 /// fetched live from the website (its counted totals, never added up here).
+/// The last good answer is kept on this PC per account (`stats-cache-<user>.json`, written whole): when the website
+/// can't be reached, or answers something that isn't a stats answer, that one is shown, marked `"stale": true`, instead
+/// of an error or zeros.
 #[tauri::command]
 pub async fn player_stats(state: State<'_, AppState>) -> CmdResult<serde_json::Value> {
-    state
+    let user = crate::playtime::current_user(&state).await;
+    let cache = user.as_deref().map(|u| stats_cache_path(&state.data_dir, u));
+    let fresh = state
         .authed(|at| {
             let api = state.api.clone();
             async move { api.me_stats(&at).await }
         })
-        .await
+        .await;
+    match fresh {
+        Ok(v) if stats_answer_ok(&v) => {
+            if let Some(p) = &cache {
+                if let Err(e) = crate::durable::write_json(p, &v) {
+                    log::warn!("stats cache not written: {e}");
+                }
+            }
+            Ok(v)
+        }
+        other => {
+            let last = cache.as_deref().and_then(crate::durable::read_json::<serde_json::Value>).filter(stats_answer_ok);
+            match (last, other) {
+                (Some(mut v), _) => {
+                    v["stale"] = serde_json::Value::Bool(true);
+                    Ok(v)
+                }
+                (None, Err(e)) => Err(e),
+                (None, Ok(_)) => Err(CmdError::new("bad_stats", "The website's stats answer couldn't be read.")),
+            }
+        }
+    }
+}
+
+fn stats_cache_path(data_dir: &std::path::Path, user_id: &str) -> std::path::PathBuf {
+    let safe: String = user_id.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_').take(64).collect();
+    data_dir.join(format!("stats-cache-{safe}.json"))
+}
+
+/// A stats answer the panel can show: an object with a `games` list whose entries are objects with a `game_id`.
+fn stats_answer_ok(v: &serde_json::Value) -> bool {
+    v.get("games")
+        .and_then(|g| g.as_array())
+        .is_some_and(|g| g.iter().all(|x| x.get("game_id").and_then(|i| i.as_str()).is_some()))
+}
+
+#[cfg(test)]
+mod stats_cache_tests {
+    use super::*;
+
+    #[test]
+    fn only_a_real_stats_answer_is_kept_or_shown() {
+        assert!(stats_answer_ok(&serde_json::json!({"games": [{"game_id": "dirt-digger", "hours": 12.25}]})));
+        assert!(stats_answer_ok(&serde_json::json!({"games": []})));
+        assert!(!stats_answer_ok(&serde_json::json!({})));
+        assert!(!stats_answer_ok(&serde_json::json!({"games": [{"hours": 0}]})));
+        assert!(!stats_answer_ok(&serde_json::Value::Null));
+        let p = stats_cache_path(std::path::Path::new(r"C:\x"), r"u-1/../..\evil");
+        assert_eq!(p.file_name().unwrap().to_string_lossy(), "stats-cache-u-1evil.json");
+    }
+
+    #[test]
+    fn a_cache_cut_short_mid_write_reads_back_the_last_good_stats() {
+        let d = std::env::temp_dir().join(format!("zl-stats-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let p = stats_cache_path(&d, "u1");
+        let good = serde_json::json!({"games": [{"game_id": "dirt-digger", "hours": 41.5, "active_seconds": 149400}]});
+        crate::durable::write_json(&p, &good).unwrap();
+        // the file damaged after the last good write: half of it
+        std::fs::write(&p, &serde_json::to_vec(&good).unwrap()[..20]).unwrap();
+        let back = crate::durable::read_json::<serde_json::Value>(&p).filter(stats_answer_ok).unwrap();
+        assert_eq!(back["games"][0]["hours"], 41.5);
+    }
 }
 
 /// Release notes for a game on its channel, newest first.

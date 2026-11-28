@@ -184,16 +184,33 @@ pub fn watch_game(
         let new_dir = crash::new_crash_dirs(&roots, started, &seen)
             .into_iter()
             .next();
-        if new_dir.is_none() && code == Some(0) {
-            if left == 0 {
-                closed_window_done(&app, false);
+        // the game's own log from this run, if it wrote one: what tells a quit from a crash when the exit code is not 0
+        // and there's no crash folder, sent alone with a report then, and added to a crash folder that has no log of its
+        // own (a Shipping build's crash handler may not copy it)
+        let game_log = crash::game_log_since(&root, &m, started);
+        match crash::judge_exit(code, new_dir.is_some(), game_log.as_deref()) {
+            crash::ExitKind::Clean => {
+                if left == 0 {
+                    closed_window_done(&app, false);
+                }
+                return;
             }
-            return;
+            crash::ExitKind::CleanWithCode(c) => {
+                // (Dirt Digger 0.4.27 ended a clean quit with 0xC0000005 from its C++ teardown, after its log had closed
+                // "The game closed normally": that is a quit, not a crash, and is never offered as one)
+                crate::startup::note(format!(
+                    "{} exited with code {c:#010x} after its log closed normally (no crash folder): a normal quit",
+                    m.game_id
+                ));
+                if left == 0 {
+                    closed_window_done(&app, false);
+                }
+                return;
+            }
+            crash::ExitKind::Crashed => {}
         }
         let mut c = candidate(&m, &title, code, new_dir);
-        // the game's own log from this run, if it wrote one: sent alone when there is no crash folder, and added to a
-        // crash folder that has no log of its own (a Shipping build's crash handler may not copy it)
-        c.game_log = crash::game_log_since(&root, &m, started);
+        c.game_log = game_log;
         offer(&app, c);
         if left == 0 {
             closed_window_done(&app, true);

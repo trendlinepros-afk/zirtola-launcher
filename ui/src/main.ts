@@ -466,9 +466,12 @@ async function loadStats() {
   if (!S.me || S.statsLoading) return;
   S.statsLoading = true;
   try {
-    S.stats = await api.playerStats();
-    S.statsError = false;
+    const s = await api.playerStats();
+    // (the launcher's last good answer when the website couldn't give one: shown, marked not up to date)
+    S.stats = s;
+    S.statsError = Boolean(s.stale);
   } catch {
+    // (no answer and nothing kept: what was showing stays, never zeros)
     S.statsError = true;
   }
   S.statsLoading = false;

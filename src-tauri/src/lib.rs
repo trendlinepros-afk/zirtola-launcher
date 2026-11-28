@@ -4,6 +4,7 @@ mod assistant;
 mod auth;
 mod commands;
 mod crash;
+mod durable;
 mod hardware;
 mod jobs;
 mod playtime;

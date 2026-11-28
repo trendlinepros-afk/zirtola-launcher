@@ -56,16 +56,15 @@ fn pending_path(state: &AppState) -> PathBuf {
     state.data_dir.join("playtime-pending.json")
 }
 
+// (written whole and swapped in, the last good copy kept: a plain write cut short by a crash or a power cut left a file
+// that didn't parse, read as nothing queued, and the hours of the runs in it were never sent)
 fn load_pending(state: &AppState) -> HashMap<String, Queued> {
-    std::fs::read(pending_path(state))
-        .ok()
-        .and_then(|b| serde_json::from_slice(&b).ok())
-        .unwrap_or_default()
+    crate::durable::read_json(&pending_path(state)).unwrap_or_default()
 }
 
 fn save_pending(state: &AppState, pending: &HashMap<String, Queued>) {
-    if let Ok(bytes) = serde_json::to_vec(pending) {
-        let _ = std::fs::write(pending_path(state), bytes);
+    if let Err(e) = crate::durable::write_json(&pending_path(state), pending) {
+        log::warn!("playtime queue not written: {e}");
     }
 }
 

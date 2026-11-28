@@ -20,6 +20,8 @@ export interface PlayerGameStats {
 }
 
 export interface PlayerStats {
+  /** Set by the launcher when this is its last good answer, kept on this PC, because the website gave none. */
+  stale?: boolean;
   hours_step: number;
   total: { active_seconds: number; hours: number };
   games: PlayerGameStats[];

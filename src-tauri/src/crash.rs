@@ -110,6 +110,59 @@ pub fn game_log_since(install_root: &Path, m: &Manifest, since: SystemTime) -> O
     found.map(|(p, _)| p)
 }
 
+/// Lines a game's log ends with when it shut down cleanly: Dirt Digger's own last line ("The game closed normally",
+/// written as the engine exits), and Unreal's ("LogExit: Exiting." then "Log file closed").
+const CLEAN_EXIT_MARKERS: [&str; 2] = ["The game closed normally", "LogExit: Exiting."];
+const LOG_TAIL_BYTES: u64 = 64 * 1024;
+
+/// Whether the log's last 64 KB show the game shut down cleanly. A process can still end with an error code after that
+/// (a fault in the C++ runtime's teardown, once the log is closed and nothing is left to lose): such a run quit normally.
+/// An unreadable or missing log is not clean.
+pub fn log_shows_clean_exit(path: &Path) -> bool {
+    let Ok(mut f) = std::fs::File::open(path) else {
+        return false;
+    };
+    let size = f.metadata().map(|m| m.len()).unwrap_or(0);
+    if size > LOG_TAIL_BYTES && f.seek(SeekFrom::Start(size - LOG_TAIL_BYTES)).is_err() {
+        return false;
+    }
+    let mut buf = Vec::new();
+    if f.take(LOG_TAIL_BYTES).read_to_end(&mut buf).is_err() {
+        return false;
+    }
+    let tail = String::from_utf8_lossy(&buf);
+    // (the marker must be in the last lines: a log that goes on after one, e.g. an error during the rest of the shutdown,
+    // ends with those lines instead)
+    let last: Vec<&str> = tail.lines().rev().filter(|l| !l.trim().is_empty()).take(40).collect();
+    let has_marker = last.iter().any(|l| CLEAN_EXIT_MARKERS.iter().any(|m| l.contains(m)));
+    let has_fatal = last.iter().any(|l| {
+        l.contains("Fatal error") || l.contains("Assertion failed") || l.contains("Unhandled Exception") || l.contains("=== Critical error")
+    });
+    has_marker && !has_fatal
+}
+
+/// How a game the launcher started ended, for the crash offer: exit code 0, or (with no crash folder) a log that shows a
+/// clean shutdown, is a normal exit. A crash folder always counts as a crash.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExitKind {
+    /// Exit code 0.
+    Clean,
+    /// A non-zero exit code after the game's log closed normally (no crash folder): a quit, reported nowhere.
+    CleanWithCode(i32),
+    Crashed,
+}
+
+pub fn judge_exit(code: Option<i32>, crash_folder: bool, game_log: Option<&Path>) -> ExitKind {
+    if crash_folder {
+        return ExitKind::Crashed;
+    }
+    match code {
+        Some(0) => ExitKind::Clean,
+        Some(c) if game_log.is_some_and(log_shows_clean_exit) => ExitKind::CleanWithCode(c),
+        _ => ExitKind::Crashed,
+    }
+}
+
 /// Zip one log file (its last 8 MB).
 pub fn zip_log_file(path: &Path) -> anyhow::Result<Vec<u8>> {
     let mut buf = std::io::Cursor::new(Vec::new());
@@ -447,3 +500,47 @@ mod decided_tests {
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn log(name: &str, text: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("zl-crash-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let p = d.join(name);
+        std::fs::write(&p, text).unwrap();
+        p
+    }
+
+    #[test]
+    fn a_teardown_fault_after_a_clean_shutdown_is_a_quit() {
+        let clean = log(
+            "clean.log",
+            "[2026.11.28-16.19.43:386][  1]LogGranitePit: The game closed normally
+[2026.11.28-16.19.43:439][  1]LogExit: Exiting.
+Log file closed, 11/28/26 11:19:43
+",
+        );
+        // 0xC0000005 as Windows hands it to the launcher
+        assert_eq!(judge_exit(Some(0xC0000005u32 as i32), false, Some(&clean)), ExitKind::CleanWithCode(0xC0000005u32 as i32));
+        assert_eq!(judge_exit(Some(0), false, Some(&clean)), ExitKind::Clean);
+        assert_eq!(judge_exit(Some(0), false, None), ExitKind::Clean);
+        // a crash folder is a crash whatever the log says
+        assert_eq!(judge_exit(Some(0xC0000005u32 as i32), true, Some(&clean)), ExitKind::Crashed);
+    }
+
+    #[test]
+    fn a_real_crash_is_still_a_crash() {
+        let mid = log("mid.log", "[..]LogGranitePit: Saved site 'x'
+[..]LogWindows: Error: === Critical error: ===
+");
+        assert_eq!(judge_exit(Some(0xC0000005u32 as i32), false, Some(&mid)), ExitKind::Crashed);
+        let fatal = log("fatal.log", "LogExit: Exiting.
+LogWindows: Error: Fatal error: [File:x.cpp]
+");
+        assert_eq!(judge_exit(Some(3), false, Some(&fatal)), ExitKind::Crashed);
+        assert_eq!(judge_exit(Some(1), false, None), ExitKind::Crashed);
+        assert_eq!(judge_exit(None, false, None), ExitKind::Crashed);
+        assert!(!log_shows_clean_exit(&std::env::temp_dir().join("zl-crash-missing.log")));
+    }
+}

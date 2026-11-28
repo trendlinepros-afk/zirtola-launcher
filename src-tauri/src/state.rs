@@ -56,6 +56,8 @@ pub struct Settings {
     pub share_hardware_info: bool,
     /// Ask to send a crash report when a game crashes.
     pub offer_crash_reports: bool,
+    /// The assistant attaches the player's stats (on the website) and this PC's controls, version and last crash.
+    pub assistant_share: bool,
 }
 
 impl Default for Settings {
@@ -70,6 +72,7 @@ impl Default for Settings {
             auto_update_games: false,
             share_hardware_info: true,
             offer_crash_reports: true,
+            assistant_share: true,
         }
     }
 }

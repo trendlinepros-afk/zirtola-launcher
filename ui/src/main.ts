@@ -34,6 +34,7 @@ import { parseNotes } from "./notes";
 import { channelOptions, channelPill, currentChannel, switchedText } from "./channels";
 import { blocking, installable, installLine, playBlockedReason } from "./requirements";
 import { gramsValue, hoursValue, ouncesValue, ragsNote, statsFor, type PlayerStats } from "./stats";
+import { createAssistantPanel } from "./assistant-panel";
 
 // Open a website link; on failure (no URL yet, browser blocked) tell the player.
 function openSite(url: string | null | undefined, what: string) {
@@ -42,7 +43,7 @@ function openSite(url: string | null | undefined, what: string) {
 
 // ------------------------------------------------------------------ state
 
-type View = "library" | "friends" | "settings" | "requirements";
+type View = "library" | "friends" | "assistant" | "settings" | "requirements";
 
 const S = {
   info: null as AppInfo | null,
@@ -167,8 +168,35 @@ function body() {
     "div",
     { class: "shell" },
     sidebar(),
-    h("main", { class: "content" }, S.view === "settings" ? settingsView() : S.view === "requirements" ? requirementsView() : S.view === "friends" ? friendsView() : libraryView()),
+    h("main", { class: "content" }, S.view === "settings" ? settingsView() : S.view === "requirements" ? requirementsView() : S.view === "friends" ? friendsView() : S.view === "assistant" ? assistantView() : libraryView()),
   );
+}
+
+// ------------------------------------------------------------------ assistant
+
+// Dirt Digger help from zirtola.com (assistant-panel.ts). The panel keeps its own DOM between renders.
+let panel: ReturnType<typeof createAssistantPanel> | null = null;
+const ASSISTANT_GAME = "dirt-simulator";
+
+function assistantPanel() {
+  panel ??= createAssistantPanel({
+    openUrl: (url, what) => void openSite(url, what),
+    share: () => S.settings?.assistant_share ?? true,
+    setShare: async (on) => {
+      if (!S.settings) S.settings = await api.getSettings();
+      S.settings = { ...S.settings, assistant_share: on };
+      await api.setSettings(S.settings).catch(handleError);
+    },
+    game: () => {
+      const g = S.library.find((x) => x.game.id === ASSISTANT_GAME)?.game ?? S.catalog.find((x) => x.id === ASSISTANT_GAME);
+      return { id: ASSISTANT_GAME, saveLocation: g?.save_location ?? null };
+    },
+  });
+  return panel;
+}
+
+function assistantView() {
+  return assistantPanel().root;
 }
 
 // ------------------------------------------------------------------ sign in
@@ -245,6 +273,7 @@ function sidebar() {
           render();
           if (id === "library") void loadLibrary();
           if (id === "friends") void loadFriends();
+          if (id === "assistant") void assistantPanel().show();
         },
         type: "button",
       },
@@ -257,6 +286,7 @@ function sidebar() {
     { class: "sidebar" },
     item("library", "Library", icons.library),
     item("friends", "Friends", icons.friends, badgeCount(S.inbox)),
+    item("assistant", "Assistant", icons.assistant),
     h(
       "button",
       { class: "nav-item", "data-id": "nav-store", type: "button", onclick: () => void openSite(storeUrl(S.info), "store") },
@@ -314,6 +344,7 @@ async function signOut() {
   S.library = [];
   S.stats = null;
   S.statsError = false;
+  panel?.reset();
   S.friends = null;
   S.inbox = null;
   S.invitesSeen.clear();

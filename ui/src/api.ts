@@ -137,6 +137,8 @@ export interface Settings {
   auto_update_games: boolean;
   share_hardware_info: boolean;
   offer_crash_reports: boolean;
+  /** The assistant attaches the player's stats, controls, version and last crash ("uses your stats and controls"). */
+  assistant_share?: boolean;
 }
 
 export interface JobProgress {

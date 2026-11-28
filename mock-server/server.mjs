@@ -8,7 +8,8 @@
 // Env: MOCK_PORT (8787), MOCK_ACCESS_TTL (seconds, 900), MOCK_CDN_TTL (3600),
 //      MOCK_THROTTLE_KBPS (0 = unthrottled, per chunk response), MOCK_FAIL_RATE (0..1,
 //      random 503s on chunk requests to exercise retries), MOCK_STATE_FILE (redeemed keys),
-//      MOCK_AUTO_APPROVE (account id: approve sign-ins without showing the picker).
+//      MOCK_AUTO_APPROVE (account id: approve sign-ins without showing the picker),
+//      MOCK_ASSISTANT (on | off | error: the player assistant's state; off answers "unavailable", error fails midway).
 import http from "node:http";
 import crypto from "node:crypto";
 import { createReadStream, existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from "node:fs";
@@ -93,6 +94,56 @@ function playerStats(acct) {
   });
   const secs = games.reduce((n, g) => n + g.active_seconds, 0);
   return { hours_step: 0.25, total: { active_seconds: secs, hours: Math.floor(secs / 900) / 4 }, games };
+}
+
+// The player assistant (the website's docs/PLAYER_ASSISTANT.md): canned streamed answers, the same errors, 20 a day.
+const ASSISTANT_GAME = "dirt-simulator";
+const ASSISTANT_LIMIT = 20;
+const assistantUsed = {}; // "<account>:<YYYY-MM-DD>" -> count
+const ASSISTANT_ANSWERS = [
+  [/wash plant|gold out|recovery|catch/i, "Four things raise what your plant keeps:\n\n1. **Water first**: about 8 parts water to 1 part dirt, at the plant's full flow.\n2. **Don't overfeed**: more dirt is not more gold. Keep the hopper fed, never heaped to the bars.\n3. **Clean out at about 50%** on the riffle bar (stop with STOP, not the E-stop, so the sluice runs clear).\n4. **Re-run your tailings**: almost half the fine gold goes out with them."],
+  [/rags to riches|r2r/i, "Title > **NEW SITE** > **RAGS TO RICHES** > **START**. You begin on foot at the river camp on Claim 1 with **$3,000** and no machines.\n\nOpen the pause menu > **EQUIPMENT CATALOG** and buy the **Starter Kit** ($2,500): Old Faithful (a worn 8 t excavator), the old small sluice, the old 3 in pump and the old pickup. After that you buy machines at Black Spruce Equipment with gold you've sold."],
+  [/excavator|boom|stick|bucket/i, "Your excavator is on the **SAE** pattern (from your Controls.json), so boom and stick are swapped from the defaults:\n\n- **Boom**: left stick forward / back\n- **Stick**: right stick forward / back\n- **Swing**: left stick left / right (A / D)\n- **Bucket**: right stick left / right (J / L)\n- **Tracks**: LT / LB left, RT / RB right (Q / Z, E / C)\n\nSettings > Controls switches it back to ISO."],
+  [/crash/i, "Your last session ended in a crash on 0.4.25 (beta). Update to the latest build first; if it happens again, send the crash report the launcher offers and post what you were doing in #issues-and-bugs."],
+];
+function assistantAnswer(q) {
+  const hit = ASSISTANT_ANSWERS.find(([re]) => re.test(q));
+  return hit ? hit[1] : "I'm not sure about that one: it isn't in what I know about Dirt Digger. Post it in #issues-and-bugs on the Zirtola Discord and the team will answer.";
+}
+async function assistant(req, res, acct) {
+  const mode = process.env.MOCK_ASSISTANT || "on";
+  const day = new Date().toISOString().slice(0, 10);
+  const used = assistantUsed[`${acct}:${day}`] || 0;
+  const licensed = owns(acct, ASSISTANT_GAME);
+  const storeUrl = `${BASE}/store/${ASSISTANT_GAME}`;
+  if (req.method === "GET") {
+    const available = mode !== "off";
+    return send(res, 200, { available, licensed, limit: ASSISTANT_LIMIT, used, remaining: Math.max(0, ASSISTANT_LIMIT - used), store_url: storeUrl,
+      message: !available ? "The assistant is unavailable right now." : !licensed ? "The assistant comes with Dirt Digger." : null });
+  }
+  if (mode === "off") return err(res, 503, "assistant_unavailable", "The assistant is unavailable right now.");
+  if (!licensed) return send(res, 403, { error: "not_licensed", message: "The assistant comes with Dirt Digger.", store_url: storeUrl });
+  const body = await readBody(req);
+  const q = String(body.question || "").trim();
+  if (!q) return err(res, 400, "bad_request", "Type a question.");
+  if (used >= ASSISTANT_LIMIT) return send(res, 429, { error: "daily_limit", message: `You've used today's ${ASSISTANT_LIMIT} questions. They come back tomorrow.`, limit: ASSISTANT_LIMIT, remaining: 0 });
+  assistantUsed[`${acct}:${day}`] = used + 1;
+  const remaining = ASSISTANT_LIMIT - used - 1;
+  console.log(`[mock] assistant: ${acct} asked ${JSON.stringify(q.slice(0, 80))} (share ${body.share !== false}, history ${Array.isArray(body.history) ? body.history.length : 0}, launcher ${JSON.stringify(body.launcher ?? null).slice(0, 160)})`);
+  res.writeHead(200, { "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-store" });
+  const ev = (event, data) => res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+  ev("meta", { limit: ASSISTANT_LIMIT, remaining, pack: "mock" });
+  const words = assistantAnswer(q).split(/(?<=\s)/);
+  for (const [i, w] of words.entries()) {
+    if (mode === "error" && i === Math.floor(words.length / 2)) {
+      ev("error", { error: "assistant_unavailable", message: "The assistant is unavailable right now." });
+      return res.end();
+    }
+    ev("delta", { text: w });
+    await new Promise((r) => setTimeout(r, 25));
+  }
+  ev("done", { outcome: /#issues-and-bugs/.test(assistantAnswer(q)) ? "unsure" : "answered", remaining });
+  res.end();
 }
 
 const now = () => Math.floor(Date.now() / 1000);
@@ -707,6 +758,7 @@ const server = http.createServer(async (req, res) => {
       }
       if (req.method === "GET" && p === "/v1/playtime") return send(res, 200, playtimeTotals(acct));
       if (req.method === "GET" && p === "/v1/me/stats") return send(res, 200, playerStats(acct));
+      if (p === "/v1/assistant" && (req.method === "GET" || req.method === "POST")) return assistant(req, res, acct);
       if (req.method === "POST" && p === "/v1/playtime") {
         const body = await readBody(req);
         const reports = Array.isArray(body.sessions) ? body.sessions.slice(0, 50) : [body];

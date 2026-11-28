@@ -1,5 +1,6 @@
 //! Zirtola Launcher: Tauri shell around `zirtola-core`.
 
+mod assistant;
 mod auth;
 mod commands;
 mod crash;
@@ -143,6 +144,12 @@ pub fn run() {
             commands::deactivate_device,
             commands::game_changelog,
             commands::player_stats,
+            assistant::assistant_status,
+            assistant::assistant_chats,
+            assistant::assistant_chat,
+            assistant::assistant_delete_chat,
+            assistant::assistant_clear,
+            assistant::assistant_send,
             commands::game_license,
             commands::delete_game_saves,
             commands::prereqs_check,

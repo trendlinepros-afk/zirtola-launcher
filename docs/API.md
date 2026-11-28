@@ -430,3 +430,29 @@ Authorization: Bearer <LAUNCHER_PUBLISH_TOKEN>
 manifest signature against its configured manifest public keys, so a leaked
 publish token alone cannot ship a build. Staff can also upload manifests and
 switch the live build in Studio → Licensing → Launcher catalogue.
+
+## Player assistant (Assistant view)
+
+The launcher's game-help chat for Dirt Digger owners. Website side: `docs/PLAYER_ASSISTANT.md` and
+`docs/LAUNCHER_API.md` → "Player assistant" in the website repo.
+
+- `GET /v1/assistant` (Bearer): `{ available, licensed, limit, used, remaining, store_url, message }`.
+- `POST /v1/assistant` (Bearer) `{ question, history, share, launcher? }` → `text/event-stream`: `meta`
+  `{limit, remaining}`, `delta` `{text}`…, `done` `{outcome, remaining}` or `error` `{error, message}`. JSON errors
+  before the stream: `503 assistant_unavailable`, `403 not_licensed` (+ `store_url`), `429 daily_limit`.
+- The launcher sends the last 4 answered exchanges (`history`), and with "Uses your stats and controls" on
+  (`Settings.assistant_share`, default on) `launcher`: `installed_version`, `branch`, `last_session_crashed`,
+  `last_crash_at`, and `controls` (the player's `Controls.json` reduced to its changes from the defaults: patterns,
+  swapped sticks, inverted axes, rebound keys). Off: none of it, and the website attaches none of the player's stats.
+- Any failure (switched off, no or revoked key, no connection) shows only "The assistant is unavailable right now";
+  no licence shows "The assistant comes with Dirt Digger" with a store button.
+
+Chats are kept on this PC by `src-tauri/src/assistant.rs`: `<data folder>\assistant\<account hash>\<chat id>.json`
+(the data folder is `%APPDATA%\com.zirtola.launcher`, never the install folder, so chats survive updates and
+reinstalls; each signed-in account has its own folder). Format `version: 1`; older unversioned files are migrated, a
+newer version or an unreadable file is skipped and left alone. Caps: 200 chats and 5 MB per account (oldest removed
+first), 400 messages per chat, 20,000 characters per message. List, search, delete and clear are in the view.
+
+The mock server answers both endpoints with canned streamed answers (`MOCK_ASSISTANT=off` for unavailable,
+`MOCK_ASSISTANT=error` to fail midway; `acct_new` owns nothing, for the store link). Screenshots:
+`docs/screenshots/assistant-panel.jpg`, `assistant-unlicensed.jpg`, `assistant-unavailable.jpg`.

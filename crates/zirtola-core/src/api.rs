@@ -586,6 +586,33 @@ impl ApiClient {
         self.get("/v1/me/stats", Some(at)).await
     }
 
+    /// The player assistant's state for this account: `GET /v1/assistant` (available, licensed, today's allowance).
+    pub async fn assistant_status(&self, at: &str) -> Result<serde_json::Value, ApiError> {
+        self.get("/v1/assistant", Some(at)).await
+    }
+
+    /// Ask the player assistant: `POST /v1/assistant`. On success the response is a text/event-stream for the caller
+    /// to read; before the stream the website answers JSON errors (503 assistant_unavailable, 403 not_licensed with
+    /// store_url, 429 daily_limit), returned as `ApiError::Api` with the body in `details`.
+    pub async fn assistant_ask(&self, at: &str, body: &serde_json::Value) -> Result<reqwest::Response, ApiError> {
+        let resp = self
+            .http
+            .post(self.url("/v1/assistant"))
+            .bearer_auth(at)
+            .json(body)
+            // a long answer streams for a while; the client's 60 s total would cut it
+            .timeout(Duration::from_secs(180))
+            .send()
+            .await?;
+        if resp.status().is_success() {
+            return Ok(resp);
+        }
+        match Self::decode::<serde_json::Value>(resp).await {
+            Err(e) => Err(e),
+            Ok(_) => Err(ApiError::Api { status: 0, code: "http_error".into(), message: "Unexpected response".into(), details: None }),
+        }
+    }
+
     /// Report runs (one or several queued while offline); returns the
     /// updated totals and which reports were accepted.
     pub async fn post_playtime(

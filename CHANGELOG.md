@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.2.13
+
+**Ask about Dirt Digger, right in the launcher**
+- **A new Assistant page:** ask how to do things in Dirt Digger (controls, machines, the wash plants, the gold room, Rags to Riches, what changed in an update) and get an answer from the game's own guides, catalog, controls and release notes. It comes with your copy of Dirt Digger, up to 20 questions a day.
+- **It knows your setup:** with "Uses your stats and controls" ticked, it can use your hours, gold, level and achievements, your own control bindings and your game version to answer for you. Untick it and none of that is sent.
+- **Your chats stay on your PC:** past chats are listed, searchable and deletable, and they're kept through launcher updates.
+- If it isn't sure, it says so and points you to the Discord.
+
+The launcher updates itself, so you don't need to do anything.
+
+Let us know if you experience more issues with this.
+
 ## 0.2.12
 
 **Your stats on the game page**

@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.2.14
+
+**Buy Dirt Digger for a friend**
+- **"Buy as a gift"** sits beside Buy on the store page. It opens the website's gift checkout; the game key comes on your receipt, and you can send it to your friend by email.
+- Your gifts are listed on the website under **Settings > Orders**, with a link to it from the store page.
+
+**Quitting and stats**
+- Closing the game normally, including Save and quit to desktop, is never reported as a crash.
+- Your stats and playtime are saved more safely, and the last good copy is kept, so your hours and stats stay put after you exit.
+- A crash report you've already sent or declined isn't offered again on the next start.
+- If Windows blocks the game from starting (antivirus, Smart App Control, a missing file), the launcher now tells you what happened and how to sort it out.
+
+The launcher updates itself, so you don't need to do anything.
+
+Let us know if you experience more issues with this.
+
 ## 0.2.13
 
 **Ask about Dirt Digger, right in the launcher**

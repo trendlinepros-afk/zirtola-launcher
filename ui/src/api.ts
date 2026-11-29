@@ -25,6 +25,8 @@ export interface CatalogGame {
   sales_open?: boolean | null;
   /** Website checkout page for this game, when it sells it directly. */
   checkout_url?: string | null;
+  /** Website gift checkout ("Buy as a gift": a key to pass on), when the website sells gifts. */
+  gift_checkout_url?: string | null;
   /** Still in early access: show "Report a bug". */
   early_access?: boolean | null;
   /** The game's bug-report forum on the website. */

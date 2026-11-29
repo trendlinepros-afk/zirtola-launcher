@@ -88,6 +88,10 @@ pub struct CatalogGame {
     /// The website's checkout page for this game, if it sells it directly.
     #[serde(default)]
     pub checkout_url: Option<String>,
+    /// The website's gift checkout ("Buy as a gift": the checkout with `?gift=1`,
+    /// which mints a key to pass on). Offered to owners too.
+    #[serde(default)]
+    pub gift_checkout_url: Option<String>,
     /// Store-page bullet points.
     #[serde(default)]
     pub features: Vec<String>,
@@ -201,6 +205,33 @@ mod version_tests {
         assert_eq!(compare_versions("0.2.0", "0.2"), Equal);
         assert_eq!(compare_versions("1.0.0-beta.1", "1.0.0"), Less);
         assert_eq!(compare_versions("0.1.9", "0.2.0"), Less);
+    }
+}
+
+#[cfg(test)]
+mod catalog_tests {
+    use super::*;
+
+    const GAME: &str = r#"{"id":"dirt-simulator","title":"Dirt Simulator","tagline":"t","description":"d",
+        "status":"early_access","store_url":"https://zirtola.com/games/dirt-simulator","platforms":["win64"],
+        "art":{"accent":"#c80"},"price":{"amount":1999,"currency":"usd"},"sales_open":true,
+        "checkout_url":"https://zirtola.com/checkout/dirt-simulator"GIFT}"#;
+
+    #[test]
+    fn gift_checkout_url_is_kept_for_the_ui() {
+        let json = GAME.replace("GIFT", r#","gift_checkout_url":"https://zirtola.com/checkout/dirt-simulator?gift=1""#);
+        let g: CatalogGame = serde_json::from_str(&json).unwrap();
+        assert_eq!(g.gift_checkout_url.as_deref(), Some("https://zirtola.com/checkout/dirt-simulator?gift=1"));
+        // The UI gets the catalogue through serde too: the field must survive the round trip.
+        let back = serde_json::to_value(&g).unwrap();
+        assert_eq!(back["gift_checkout_url"], "https://zirtola.com/checkout/dirt-simulator?gift=1");
+    }
+
+    #[test]
+    fn older_website_without_gifts_still_parses() {
+        let g: CatalogGame = serde_json::from_str(&GAME.replace("GIFT", "")).unwrap();
+        assert_eq!(g.gift_checkout_url, None);
+        assert_eq!(g.checkout_url.as_deref(), Some("https://zirtola.com/checkout/dirt-simulator"));
     }
 }
 

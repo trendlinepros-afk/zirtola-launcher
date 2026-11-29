@@ -26,7 +26,7 @@ import {
 import { icons, keyArt, logoMark } from "./art";
 import * as fmt from "./format";
 import { focusFirst, onGamepadActive, onNavAction } from "./nav";
-import { buyUrl, openLink, storeUrl } from "./links";
+import { buyUrl, giftUrl, openLink, ordersUrl, storeUrl } from "./links";
 import { launchBlocked, reportTitle, type LaunchHelp } from "./launch-help";
 import { belowMinimum, needsRecheck, runStartupChecks } from "./startup";
 import { MULTIPLAYER_GAMES, STATUS_LABEL, badgeCount, hostLine, joinLinkInvite, newIncoming, statusText, type Friend, type FriendsList, type GameInvite, type Inbox } from "./friends";
@@ -424,6 +424,7 @@ function hero(lg: LibraryGame) {
       showStats ? statsPanel(lg) : null,
       requirementsLine(g),
       lg.job || p ? progressPanel(lg, p) : actions(lg),
+      giftLine(lg),
     ),
   );
 }
@@ -587,8 +588,10 @@ function actions(lg: LibraryGame) {
       );
       return row;
     }
+    const gift = giftUrl(g);
     row.append(
       btn("store", buyLabel(g), () => buy(g), { cls: "primary big", icon: icons.store }),
+      ...(gift ? [btn("buy-gift", "Buy as a gift", () => buyGift(g), { cls: "ghost big", icon: icons.gift, title: "Buy a key to give to someone else" })] : []),
       btn("redeem", "Redeem a key", () => redeemDialog(), { cls: "ghost big", icon: icons.key }),
     );
     return row;
@@ -692,6 +695,30 @@ function buy(g: CatalogGame) {
   void openSite(buyUrl(g), "checkout page");
   render();
   schedulePurchasePoll();
+}
+
+// "Buy as a gift": the website's gift checkout. Paying mints a key to pass on and never adds the game to this account,
+// so unlike Buy it doesn't wait for a new game to appear.
+function buyGift(g: CatalogGame) {
+  void openSite(giftUrl(g), "gift checkout page");
+}
+
+// Under the game's actions: "Buy as a gift" for a game the player already owns (or is waiting on; the Buy row has
+// it otherwise), and where gift orders and their keys live on the website.
+function giftLine(lg: LibraryGame) {
+  const g = lg.game;
+  if (!giftUrl(g)) return null;
+  const inBuyRow = !lg.owned && !S.pending.has(g.id) && !lg.job && !S.progress.get(g.id);
+  return h(
+    "div",
+    { class: "gift-line", "data-id": "gift-line" },
+    inBuyRow ? null : btn("buy-gift", "Buy as a gift", () => buyGift(g), { cls: "ghost", icon: icons.gift, title: "Buy a key to give to someone else" }),
+    h(
+      "a",
+      { href: "#", "data-id": "gift-orders", onclick: (e: Event) => { e.preventDefault(); void openSite(ordersUrl(S.info), "Orders page"); } },
+      "Gift orders and keys are in your account's Orders page",
+    ),
+  );
 }
 
 function stopWaiting(id: string) {

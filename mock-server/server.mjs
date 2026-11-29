@@ -507,6 +507,7 @@ function catalog() {
         price: g.price ?? null,
         sales_open: true,
         checkout_url: `${BASE}/store/${g.id}`,
+        gift_checkout_url: `${BASE}/store/${g.id}?gift=1`,
         features: g.features ?? [],
         early_access: g.early_access ?? false,
         bug_report_url: g.bug_report_url ?? null,

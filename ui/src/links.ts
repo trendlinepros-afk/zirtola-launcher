@@ -10,6 +10,10 @@ export interface SiteInfo {
 export interface GameLinks {
   store_url: string;
   checkout_url?: string | null;
+  /** The website's gift checkout (the same page with ?gift=1): a key to pass on, never added to the buyer's account. */
+  gift_checkout_url?: string | null;
+  /** false = priced but not on sale yet. */
+  sales_open?: boolean | null;
 }
 
 /** https://zirtola.com for an API base of https://zirtola.com/api/launcher. */
@@ -31,6 +35,21 @@ export function storeUrl(info: SiteInfo | null | undefined): string | null {
 /** Where "Buy" goes: the checkout page when the website has one, else the game's store page. */
 export function buyUrl(game: GameLinks): string {
   return game.checkout_url || game.store_url;
+}
+
+/**
+ * Where "Buy as a gift" goes: the website's gift checkout, or null (no button) when the website doesn't offer one or
+ * the game isn't on sale yet. Shown whether or not the player owns the game: gifts are for someone else.
+ */
+export function giftUrl(game: GameLinks): string | null {
+  if (game.sales_open === false) return null;
+  return game.gift_checkout_url || null;
+}
+
+/** The website's Settings > Orders page, where gift orders and their keys are. */
+export function ordersUrl(info: SiteInfo | null | undefined): string | null {
+  const origin = siteOrigin(info);
+  return origin ? `${origin}/settings/orders` : null;
 }
 
 export type Toast = (text: string, kind?: "info" | "error") => void;

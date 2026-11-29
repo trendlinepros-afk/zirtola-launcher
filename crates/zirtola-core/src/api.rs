@@ -212,10 +212,10 @@ mod version_tests {
 mod catalog_tests {
     use super::*;
 
-    const GAME: &str = r#"{"id":"dirt-simulator","title":"Dirt Simulator","tagline":"t","description":"d",
+    const GAME: &str = r##"{"id":"dirt-simulator","title":"Dirt Simulator","tagline":"t","description":"d",
         "status":"early_access","store_url":"https://zirtola.com/games/dirt-simulator","platforms":["win64"],
         "art":{"accent":"#c80"},"price":{"amount":1999,"currency":"usd"},"sales_open":true,
-        "checkout_url":"https://zirtola.com/checkout/dirt-simulator"GIFT}"#;
+        "checkout_url":"https://zirtola.com/checkout/dirt-simulator"GIFT}"##;
 
     #[test]
     fn gift_checkout_url_is_kept_for_the_ui() {

@@ -9,7 +9,8 @@
 //      MOCK_THROTTLE_KBPS (0 = unthrottled, per chunk response), MOCK_FAIL_RATE (0..1,
 //      random 503s on chunk requests to exercise retries), MOCK_STATE_FILE (redeemed keys),
 //      MOCK_AUTO_APPROVE (account id: approve sign-ins without showing the picker),
-//      MOCK_ASSISTANT (on | off | error: the player assistant's state; off answers "unavailable", error fails midway).
+//      MOCK_ASSISTANT (on | off | error | disabled: the player assistant's state; off answers "unavailable", error
+//      fails midway, disabled answers 403 assistant_disabled with MOCK_ASSISTANT_NOTE as the admin's note).
 import http from "node:http";
 import crypto from "node:crypto";
 import { createReadStream, existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from "node:fs";
@@ -116,6 +117,8 @@ async function assistant(req, res, acct) {
   const used = assistantUsed[`${acct}:${day}`] || 0;
   const licensed = owns(acct, ASSISTANT_GAME);
   const storeUrl = `${BASE}/store/${ASSISTANT_GAME}`;
+  // the studio turned the assistant off for this account (the website's User.assistantDisabled): GET and POST alike
+  if (mode === "disabled") return send(res, 403, { error: "assistant_disabled", message: "Your access to the assistant has been disabled", note: process.env.MOCK_ASSISTANT_NOTE ?? "Repeated attempts to get the assistant's instructions." });
   if (req.method === "GET") {
     const available = mode !== "off";
     return send(res, 200, { available, licensed, limit: ASSISTANT_LIMIT, used, remaining: Math.max(0, ASSISTANT_LIMIT - used), store_url: storeUrl,

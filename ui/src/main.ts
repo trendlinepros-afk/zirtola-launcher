@@ -463,8 +463,16 @@ function statsPanel(lg: LibraryGame) {
   );
 }
 
+// (asked again while a fetch is out, e.g. the game exiting while the 5-minute refresh is still waiting on the website:
+// one more fetch when it's back, so the panel ends on the newest totals. Until launcher 0.2.15 that ask was dropped and
+// the panel kept the older answer until the next refresh: 15 minutes, a window focus or a channel switch.)
+let statsAgain = false;
 async function loadStats() {
-  if (!S.me || S.statsLoading) return;
+  if (!S.me) return;
+  if (S.statsLoading) {
+    statsAgain = true;
+    return;
+  }
   S.statsLoading = true;
   try {
     const s = await api.playerStats();
@@ -477,6 +485,10 @@ async function loadStats() {
   }
   S.statsLoading = false;
   render();
+  if (statsAgain) {
+    statsAgain = false;
+    void loadStats();
+  }
 }
 
 function progressPanel(lg: LibraryGame, p?: JobProgress) {

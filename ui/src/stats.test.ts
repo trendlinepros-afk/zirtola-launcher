@@ -46,13 +46,17 @@ test("hours stay in the website's quarter hours, never rounded up", () => {
   assert.equal(hoursValue(NaN), "0");
 });
 
-test("grams to the milligram under a gram, ounces are troy", () => {
+test("grams to the milligram as the website keeps them, never rounded up; ounces are troy, cut not rounded", () => {
   assert.equal(gramsValue(0.004), "0.004 g");
   assert.equal(gramsValue(12.75), "12.75 g");
+  assert.equal(gramsValue(4.551), "4.551 g", "not 4.55 g beside the website's 4.551 g");
+  assert.equal(gramsValue(1.995), "1.995 g", "not 2.00 g: more than was banked");
   assert.equal(gramsValue(1204.6), "1,204.60 g");
   assert.equal(gramsValue(-3), "0.00 g");
-  assert.equal(ouncesValue(0.999985), "1.000 ozt");
-  assert.equal(ouncesValue(26.119), "26.12 ozt");
+  assert.equal(ouncesValue(0.999985), "0.999 ozt", "31.103 g is not a whole ounce");
+  assert.equal(ouncesValue(26.119), "26.11 ozt");
+  assert.equal(ouncesValue(0.409928), "0.409 ozt");
+  assert.equal(ouncesValue(1), "1.000 ozt");
 });
 
 test("the Rags to Riches note names the current run", () => {

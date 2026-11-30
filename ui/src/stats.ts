@@ -50,18 +50,22 @@ export function hoursValue(h: number): string {
   return v.toLocaleString("en-US", { minimumFractionDigits: v % 1 ? 2 : 0, maximumFractionDigits: 2 });
 }
 
-/** Grams to the hundredth, to the milligram under a gram (the website keeps milligrams): "0.004 g", "12.75 g", "1,204.60 g". */
+/** Grams as the website keeps them, to the milligram, never rounded: "0.004 g", "12.75 g", "4.551 g", "1,204.60 g".
+ *  (Until launcher 0.2.15 they were rounded to the hundredth: 1.995 g showed as "2.00 g", more than was banked, and
+ *  4.551 g as "4.55 g" beside the website's "4.551 g".) */
 export function gramsValue(g: number): string {
-  const v = num(g);
-  const digits = v > 0 && v < 1 ? 3 : 2;
-  return `${v.toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits })} g`;
+  const v = Math.round(num(g) * 1000) / 1000;
+  return `${v.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 3 })} g`;
 }
 
-/** Troy ounces (31.1034768 g each), as the website works them out: "0.410 ozt", "26.12 ozt". */
+/** Troy ounces (31.1034768 g each), cut (never rounded up) to the digits shown: "0.409 ozt", "26.11 ozt". 31.103 g is
+ *  "0.999 ozt", not "1.000 ozt": the panel never shows a whole ounce that wasn't banked. */
 export function ouncesValue(ozt: number): string {
   const v = num(ozt);
   const digits = v >= 10 ? 2 : 3;
-  return `${v.toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits })} ozt`;
+  const f = 10 ** digits;
+  const cut = Math.floor(v * f + 1e-7) / f;
+  return `${cut.toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits })} ozt`;
 }
 
 /** The small line under Rags to Riches gold: the current run, or how many runs it adds up. */

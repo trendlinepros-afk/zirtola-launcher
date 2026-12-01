@@ -533,7 +533,9 @@ pub async fn assistant_send(
             Ok(r) => r,
             Err(e) => {
                 let store_url = e.details.as_ref().and_then(|d| d.get("store_url")).cloned().unwrap_or(Value::Null);
-                emit(json!({ "chat_id": chat_id, "kind": "error", "code": e.code, "message": e.message, "store_url": store_url }));
+                // assistant_disabled: the admin's note (the reason the Assistant page shows under the banner)
+                let note = e.details.as_ref().and_then(|d| d.get("note")).cloned().unwrap_or(Value::Null);
+                emit(json!({ "chat_id": chat_id, "kind": "error", "code": e.code, "message": e.message, "store_url": store_url, "note": note }));
                 return;
             }
         };

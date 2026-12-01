@@ -39,17 +39,33 @@ export type AssistantEvent =
   | { chat_id: string; kind: "meta"; limit?: number; remaining?: number }
   | { chat_id: string; kind: "delta"; text: string }
   | { chat_id: string; kind: "done"; outcome?: string | null; remaining?: number }
-  | { chat_id: string; kind: "error"; code: string; message: string; store_url?: string | null; partial?: boolean };
+  | { chat_id: string; kind: "error"; code: string; message: string; store_url?: string | null; note?: string | null; partial?: boolean };
 
 export const UNAVAILABLE = "The assistant is unavailable right now.";
 export const NOT_LICENSED = "The assistant comes with Dirt Digger.";
+/** The banner when the studio turned the assistant off for this account (403 assistant_disabled, with the admin's note). */
+export const DISABLED = "Your access to the assistant has been disabled";
 export const SHARE_LINE = "Uses your stats and controls";
 
-/** What the panel shows for a failure: unavailable covers a missing or revoked key, the switch, and no connection. */
-export type Notice = { kind: "unavailable" | "unlicensed" | "limit" | "error"; text: string; storeUrl?: string };
+/**
+ * What the panel shows for a failure: unavailable covers a missing or revoked key, the switch, and no connection;
+ * disabled is the studio turning the assistant off for this account (a black and red banner, the admin's note under it
+ * as the reason, the input disabled).
+ */
+export type Notice = { kind: "unavailable" | "unlicensed" | "limit" | "error" | "disabled"; text: string; storeUrl?: string; note?: string | null };
 
-export function noticeFor(code: string | null | undefined, message: string | null | undefined, storeUrl?: string | null): Notice {
+/** The admin's note from an error body ({ note }), cleaned for display: text only, at most 500 characters. */
+export function disabledNote(details: unknown): string | null {
+  const n = details && typeof details === "object" ? (details as { note?: unknown }).note : null;
+  if (typeof n !== "string") return null;
+  const t = n.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, "").trim().slice(0, 500);
+  return t || null;
+}
+
+export function noticeFor(code: string | null | undefined, message: string | null | undefined, storeUrl?: string | null, details?: unknown): Notice {
   switch (code) {
+    case "assistant_disabled":
+      return { kind: "disabled", text: DISABLED, note: disabledNote(details) };
     case "not_licensed":
       return { kind: "unlicensed", text: NOT_LICENSED, storeUrl: storeUrl || undefined };
     case "daily_limit":
@@ -64,6 +80,17 @@ export function noticeFor(code: string | null | undefined, message: string | nul
       // assistant_unavailable, network errors, 5xx, anything unexpected
       return { kind: "unavailable", text: UNAVAILABLE };
   }
+}
+
+/**
+ * The panel's state when GET /v1/assistant itself was refused: the website answers 403 assistant_disabled { message,
+ * note } for an account the studio turned the assistant off for (the launcher's command error carries the body in
+ * details); anything else reads as unavailable.
+ */
+export function noticeFromStatusError(e: unknown): Notice {
+  const err = (e && typeof e === "object" ? e : {}) as { code?: string; message?: string; details?: unknown };
+  if (err.code === "assistant_disabled") return noticeFor(err.code, err.message, null, err.details);
+  return { kind: "unavailable", text: UNAVAILABLE };
 }
 
 /** The panel's state before the first question, from GET /v1/assistant (null: couldn't reach it). */

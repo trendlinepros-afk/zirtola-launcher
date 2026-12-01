@@ -383,6 +383,12 @@ textarea.text.comment { width: 100%; height: auto; padding: 10px 12px; resize: v
 .as-notice.unavailable { border-color: #5a4630; background: #221c14; color: #f0c36a; }
 .as-notice.unlicensed { border-color: #6b5426; background: #241d10; color: var(--gold-2); }
 .as-notice.limit, .as-notice.error { color: var(--muted); }
+/* the studio turned the assistant off for this account: black and red, the admin's note under it */
+.as-notice.disabled { background: #050505; border: 2px solid #d4202a; color: #ff3b45; box-shadow: 0 0 0 1px #000 inset, 0 6px 24px rgba(212, 32, 42, .18); padding: 16px 18px; }
+.as-disabled { display: flex; flex-direction: column; gap: 6px; flex: 1; }
+.as-disabled-title { font-size: 16px; font-weight: 800; letter-spacing: .01em; color: #ff3b45; text-transform: none; }
+.as-disabled-note { margin: 0; color: #f3d6d8; font-weight: 500; white-space: pre-wrap; overflow-wrap: anywhere; }
+.as-disabled-note span { color: #ff6b73; font-weight: 700; }
 .as-thread { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; padding: 4px 2px; user-select: text; }
 .as-msg { max-width: 78%; padding: 10px 14px; border-radius: 14px; line-height: 1.5; }
 .as-msg p { margin: 0 0 8px; }

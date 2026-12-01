@@ -5,7 +5,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import {
-  SHARE_LINE, blocks, noticeFor, noticeFromStatus, remainingLabel, whenLabel,
+  SHARE_LINE, blocks, noticeFor, noticeFromStatus, noticeFromStatusError, remainingLabel, whenLabel,
   type AssistantEvent, type AssistantStatus, type Block, type Chat, type ChatMessage, type ChatSummary, type Inline, type Notice,
 } from "./assistant";
 
@@ -44,6 +44,8 @@ function blockNodes(bs: Block[]): Node[] {
 export function createAssistantPanel(deps: AssistantDeps) {
   const S = {
     status: null as AssistantStatus | null,
+    /** The refusal GET /v1/assistant answered instead of a status (assistant_disabled), if any. */
+    statusError: null as Notice | null,
     statusLoaded: false,
     notice: null as Notice | null,
     chats: [] as ChatSummary[],
@@ -163,6 +165,20 @@ export function createAssistantPanel(deps: AssistantDeps) {
     noticeEl.toggleAttribute("hidden", !n);
     if (!n) return;
     noticeEl.className = `as-notice ${n.kind}`;
+    if (n.kind === "disabled") {
+      // black and red: the studio turned the assistant off for this account; the admin's note is the reason
+      noticeEl.setAttribute("role", "alert");
+      noticeEl.replaceChildren(
+        el(
+          "div",
+          { class: "as-disabled", "data-id": "as-disabled" },
+          el("strong", { class: "as-disabled-title" }, n.text),
+          n.note ? el("p", { class: "as-disabled-note", "data-id": "as-disabled-note" }, el("span", {}, "Reason: "), n.note) : null,
+        ),
+      );
+      return;
+    }
+    noticeEl.removeAttribute("role");
     const action =
       n.kind === "unlicensed" && n.storeUrl
         ? el("button", { class: "btn primary", type: "button", "data-id": "as-store", onclick: () => deps.openUrl(n.storeUrl!, "store") }, "Get Dirt Digger")
@@ -191,15 +207,19 @@ export function createAssistantPanel(deps: AssistantDeps) {
   // ---------------------------------------------------------------- data
 
   async function loadStatus() {
+    S.statusError = null;
     try {
       S.status = await invoke<AssistantStatus>("assistant_status");
       S.remaining = S.status.remaining;
       S.limit = S.status.limit;
-    } catch {
+    } catch (e) {
       S.status = null;
+      // 403 assistant_disabled with the admin's note (the command error carries the website's body in details)
+      const n = noticeFromStatusError(e);
+      if (n.kind === "disabled") S.statusError = n;
     }
     S.statusLoaded = true;
-    S.notice = noticeFromStatus(S.status);
+    S.notice = S.statusError ?? noticeFromStatus(S.status);
   }
 
   async function loadChats() {
@@ -224,7 +244,7 @@ export function createAssistantPanel(deps: AssistantDeps) {
 
   function newChat() {
     S.chat = null;
-    if (S.notice?.kind === "error") S.notice = noticeFromStatus(S.status);
+    if (S.notice?.kind === "error") S.notice = S.statusError ?? noticeFromStatus(S.status);
     draw();
     input.focus();
   }
@@ -263,10 +283,10 @@ export function createAssistantPanel(deps: AssistantDeps) {
       S.streaming = { chatId: r.chat_id, text: S.streaming?.text ?? "" };
       void loadChats();
     } catch (e) {
-      const err = e as { code?: string; message?: string };
+      const err = e as { code?: string; message?: string; details?: unknown };
       S.streaming = null;
       S.sending = false;
-      S.notice = noticeFor(err.code, err.message);
+      S.notice = noticeFor(err.code, err.message, null, err.details);
       draw();
     }
   }
@@ -289,8 +309,10 @@ export function createAssistantPanel(deps: AssistantDeps) {
       if (text && S.chat) S.chat.messages.push({ role: "assistant", text, at: new Date().toISOString(), outcome: ev.kind === "done" ? ev.outcome ?? null : "error" });
       if (ev.kind === "done") S.remaining = ev.remaining ?? S.remaining;
       else {
-        S.notice = noticeFor(ev.code, ev.message, ev.store_url);
+        S.notice = noticeFor(ev.code, ev.message, ev.store_url, ev);
         if (S.notice.kind === "limit") S.remaining = 0;
+        // turned off while the page was open: the reply's error has no note, so the status (which has it) is asked again
+        if (S.notice.kind === "disabled" && !S.notice.note) void loadStatus().then(draw);
       }
       S.streaming = null;
       S.sending = false;
@@ -312,6 +334,7 @@ export function createAssistantPanel(deps: AssistantDeps) {
     /** Sign-out: forget everything shown (another account's chats are in their own folder). */
     reset() {
       S.status = null;
+      S.statusError = null;
       S.statusLoaded = false;
       S.notice = null;
       S.chats = [];

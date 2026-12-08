@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.2.16
+
+**Performance**
+- The launcher checks for controllers less often and stops checking while it is minimised or hidden, so it uses less CPU in the background while you play.
+
+**What's new**
+- The What's new and update windows show the five newest releases, so they stay short.
+
+The launcher updates itself, so you don't need to do anything.
+
+Let us know if you experience any issues.
+
 ## 0.2.15
 
 **Stats**

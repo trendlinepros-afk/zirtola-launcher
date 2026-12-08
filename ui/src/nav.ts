@@ -6,6 +6,9 @@
 // direction. Buttons: A = activate, B = back, LB/RB = previous/next game,
 // Start = primary action, Y = Redeem key, Select (View) = Settings.
 
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import { held as heldRepeat, padLoop } from "./padpoll";
+
 export type NavAction = "back" | "prevGame" | "nextGame" | "primary" | "redeem" | "settings";
 
 type Dir = "up" | "down" | "left" | "right";
@@ -119,6 +122,7 @@ window.addEventListener("mousemove", () => setGamepadActive(false), { passive: t
 const BTN = { A: 0, B: 1, X: 2, Y: 3, LB: 4, RB: 5, SELECT: 8, START: 9, UP: 12, DOWN: 13, LEFT: 14, RIGHT: 15 };
 const prev: Record<number, boolean> = {};
 const repeatAt: Record<string, number> = {};
+const held = (key: string, down: boolean, now: number) => heldRepeat(repeatAt, key, down, now);
 
 function pressed(gp: Gamepad, i: number) {
   return !!gp.buttons[i]?.pressed;
@@ -131,23 +135,8 @@ function edge(gp: Gamepad, i: number): boolean {
   return p && !was;
 }
 
-function held(key: string, down: boolean, now: number): boolean {
-  if (!down) {
-    delete repeatAt[key];
-    return false;
-  }
-  if (repeatAt[key] === undefined) {
-    repeatAt[key] = now + 380; // initial delay
-    return true;
-  }
-  if (now >= repeatAt[key]!) {
-    repeatAt[key] = now + 110; // repeat rate
-    return true;
-  }
-  return false;
-}
-
-function poll(now: number) {
+function poll(now: number): boolean {
+  let any = false;
   // Only a pad with the standard layout drives the launcher. A flight stick, wheel or throttle (listed first on many
   // setups) reports axes resting at full travel, which read as a stick held over: every mouse move put the launcher in
   // keyboard mode and the next frame put it back in controller mode, and the controls bar flickered between the two.
@@ -164,7 +153,6 @@ function poll(now: number) {
       ["left", pressed(gp, BTN.LEFT) || ax < -0.55],
       ["right", pressed(gp, BTN.RIGHT) || ax > 0.55],
     ];
-    let any = false;
     for (const [d, down] of dirs) {
       if (held(d, down, now)) {
         any = true;
@@ -194,9 +182,25 @@ function poll(now: number) {
       if (!document.activeElement || document.activeElement === document.body) focusFirst();
     }
   }
-  requestAnimationFrame(poll);
+  return any;
 }
 
-window.addEventListener("gamepadconnected", (e) => { if ((e as GamepadEvent).gamepad.mapping === "standard") setGamepadActive(true); });
+// ~20 Hz while idle, frame rate for a moment after input (padpoll.ts). Pads only drive a focused window, so the loop
+// parks itself as soon as the window is hidden, minimised or loses focus, and the focus / visibility events below
+// start it again.
+const padPoll = padLoop(poll, () => !document.hidden && document.hasFocus(), {
+  now: () => performance.now(),
+  set: (fn, ms) => window.setTimeout(fn, ms),
+  clear: (h) => window.clearTimeout(h as number),
+});
+const wake = () => padPoll.start();
+window.addEventListener("focus", wake);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) wake(); });
+// (WebView2 doesn't always pass the native window's focus on to the page's focus event: the Tauri one backs it up)
+try {
+  void getCurrentWindow().onFocusChanged(({ payload }) => { if (payload) wake(); }).catch(() => undefined);
+} catch { /* not inside Tauri (npm run dev:ui in a browser): the page's own focus event is enough there */ }
+
+window.addEventListener("gamepadconnected", (e) => { wake(); if ((e as GamepadEvent).gamepad.mapping === "standard") setGamepadActive(true); });
 window.addEventListener("gamepaddisconnected", () => setGamepadActive(false));
-requestAnimationFrame(poll);
+wake();

@@ -187,19 +187,36 @@ function poll(now: number): boolean {
 
 // ~20 Hz while idle, frame rate for a moment after input (padpoll.ts). Pads only drive a focused window, so the loop
 // parks itself as soon as the window is hidden, minimised or loses focus, and the focus / visibility events below
-// start it again.
-const padPoll = padLoop(poll, () => !document.hidden && document.hasFocus(), {
+// start it again. WebView2 keeps document.hidden false (and sometimes hasFocus() true) while the window is minimised,
+// so minimised comes from Tauri: on every resize / focus change, and once a second while the poll runs as a backstop.
+let tauriWin: ReturnType<typeof getCurrentWindow> | null = null;
+try {
+  tauriWin = getCurrentWindow();
+} catch { /* not inside Tauri (npm run dev:ui in a browser): the page's own events are enough there */ }
+let minimised = false;
+let minimisedCheckAt = 0;
+function checkMinimised() {
+  void tauriWin?.isMinimized().then((m) => { minimised = m; if (!m) wake(); }, () => undefined);
+}
+const padPoll = padLoop(poll, () => {
+  const now = performance.now();
+  if (now >= minimisedCheckAt) {
+    minimisedCheckAt = now + 1000;
+    checkMinimised();
+  }
+  return !document.hidden && !minimised && document.hasFocus();
+}, {
   now: () => performance.now(),
   set: (fn, ms) => window.setTimeout(fn, ms),
   clear: (h) => window.clearTimeout(h as number),
 });
-const wake = () => padPoll.start();
+function wake() {
+  padPoll.start();
+}
 window.addEventListener("focus", wake);
 document.addEventListener("visibilitychange", () => { if (!document.hidden) wake(); });
-// (WebView2 doesn't always pass the native window's focus on to the page's focus event: the Tauri one backs it up)
-try {
-  void getCurrentWindow().onFocusChanged(({ payload }) => { if (payload) wake(); }).catch(() => undefined);
-} catch { /* not inside Tauri (npm run dev:ui in a browser): the page's own focus event is enough there */ }
+void tauriWin?.onResized(checkMinimised).catch(() => undefined);
+void tauriWin?.onFocusChanged(({ payload }) => { if (payload) checkMinimised(); }).catch(() => undefined);
 
 window.addEventListener("gamepadconnected", (e) => { wake(); if ((e as GamepadEvent).gamepad.mapping === "standard") setGamepadActive(true); });
 window.addEventListener("gamepaddisconnected", () => setGamepadActive(false));

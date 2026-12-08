@@ -99,6 +99,16 @@ export function t(key: Key, vars?: Vars): string {
   return fill(lookup(key, current), vars);
 }
 
+/** A key that came from outside the type check (the Rust side sends keys with its English text): the text in the
+ *  current language, or null when English doesn't have the key or a `{placeholder}` has no value. The caller then
+ *  shows the English it was sent, so an older or newer launcher never shows a raw key or a `{name}`. */
+export function tKnown(key: string, vars: Vars = {}): string | null {
+  if (!Object.prototype.hasOwnProperty.call(en, key)) return null;
+  const text = lookup(key, current);
+  for (const m of text.matchAll(/\{(\w+)\}/g)) if (vars[m[1]!] === undefined) return null;
+  return fill(text, vars);
+}
+
 /** The same text in a given language (the first-start screen shows each language in itself). */
 export function tIn(l: Locale, key: Key, vars?: Vars): string {
   return fill(lookup(key, l), vars, l);

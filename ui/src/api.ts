@@ -1,6 +1,7 @@
 // Typed wrappers around the Rust commands in src-tauri/src/commands.rs.
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { msgText, type Msg } from "./format";
 
 export interface Me {
   id: string;
@@ -92,6 +93,8 @@ export interface PrereqProgress {
   done: number;
   total: number;
   message?: string | null;
+  /** `message` for the player's language (shown with msgText). */
+  message_msg?: Msg | null;
 }
 
 export interface LicenseInfo {
@@ -164,17 +167,21 @@ export interface JobFinished {
   ok: boolean;
   paused: boolean;
   code: string | null;
+  /** English; the fallback for `msg`. */
   message: string | null;
+  msg?: Msg | null;
 }
 
 export interface CmdError {
   code: string;
   message: string;
   details?: { active_devices?: ActiveDevice[]; [k: string]: unknown };
+  /** The message for the player's language; `message` is the English (and the website's own texts have none). */
+  msg?: Msg | null;
 }
 
 export function errorMessage(e: unknown): string {
-  if (e && typeof e === "object" && "message" in e) return String((e as CmdError).message);
+  if (e && typeof e === "object" && "message" in e) return msgText((e as CmdError).msg, String((e as CmdError).message));
   return String(e);
 }
 

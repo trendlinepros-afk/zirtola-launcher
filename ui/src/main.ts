@@ -33,7 +33,7 @@ import { MULTIPLAYER_GAMES, statusLabel, badgeCount, hostLine, joinLinkInvite, n
 import { PromptMemo, entriesBetween, gamePromptKind, requiredGameText, requiredLauncherText } from "./updates";
 import { parseNotes } from "./notes";
 import { channelOptions, channelPill, currentChannel, switchedText } from "./channels";
-import { blocking, installable, installLine, playBlockedReason } from "./requirements";
+import { blocking, installable, installLine, itemText, playBlockedReason } from "./requirements";
 import { gramsValue, hoursValue, ouncesValue, ragsNote, statsFor, type PlayerStats } from "./stats";
 import { createAssistantPanel } from "./assistant-panel";
 import { DEFAULT_LOCALE, LOCALES, date, getLocale, normalizeLocale, setLocale, shortDate, t, tIn, tn, type Key, type Locale } from "./i18n";
@@ -1754,6 +1754,7 @@ function requirementsView() {
     const p = r?.progress.get(i.id);
     const err = r?.errors.get(i.id);
     const pct = p && p.total ? Math.min(100, (p.done / p.total) * 100) : p?.phase === "install" || p?.phase === "verify" ? 100 : 0;
+    const tx = itemText(i);
     return h(
       "div",
       { class: `req-row ${ok ? "ok" : "bad"}`, "data-req": i.id },
@@ -1761,14 +1762,14 @@ function requirementsView() {
       h(
         "div",
         { class: "req-text" },
-        h("strong", {}, i.name),
-        h("small", {}, i.description),
-        h("span", { class: "req-found" }, i.found),
-        !ok && i.advice
+        h("strong", {}, tx.name),
+        h("small", {}, tx.description),
+        h("span", { class: "req-found" }, tx.found),
+        !ok && tx.advice
           ? h(
               "p",
               { class: "req-advice" },
-              i.advice,
+              tx.advice,
               " ",
               i.advice_url ? h("a", { href: "#", "data-id": `advice-${i.id}`, onclick: (e: Event) => { e.preventDefault(); void openSite(i.advice_url, t("what.helpPage")); } }, i.id === "gpu" ? t("reqs.drivers") : t("reqs.howTo")) : null,
             )
@@ -1778,7 +1779,7 @@ function requirementsView() {
               "div",
               { class: "req-progress" },
               h("div", { class: "bar" }, h("div", { class: `fill ${p.phase === "install" ? "pulse" : ""}`, style: `width:${pct}%` })),
-              h("small", {}, `${p.message ?? p.phase}${p.total && p.phase === "download" ? ` · ${t("job.of", { done: fmt.bytes(p.done), total: fmt.bytes(p.total) })}` : ""}`),
+              h("small", {}, `${p.message ? fmt.msgText(p.message_msg, p.message) : p.phase}${p.total && p.phase === "download" ? ` · ${t("job.of", { done: fmt.bytes(p.done), total: fmt.bytes(p.total) })}` : ""}`),
             )
           : null,
         err
@@ -2297,7 +2298,8 @@ onJobFinished(async (f) => {
   S.progress.delete(f.game_id);
   const title = S.library.find((g) => g.game.id === f.game_id)?.game.title ?? f.game_id;
   if (f.ok) {
-    const done = { install: t("done.installed", { title }), update: t("done.updated", { title }), verify: f.message ?? t("done.verified", { title }), uninstall: t("done.uninstalled", { title }) }[f.kind];
+    const verified = f.message ? fmt.msgText(f.msg, f.message) : t("done.verified", { title });
+    const done = { install: t("done.installed", { title }), update: t("done.updated", { title }), verify: verified, uninstall: t("done.uninstalled", { title }) }[f.kind];
     toast(done);
     if (f.kind === "update") {
       // Offer the release notes right after an update.
@@ -2310,7 +2312,7 @@ onJobFinished(async (f) => {
     toast(f.kind === "verify" ? t("done.verifyCancelled") : t("done.paused", { title }));
   } else {
     if (f.code === "signed_out") S.me = null;
-    toast(t("done.failed", { title, message: f.message ?? t("common.failed") }), "error");
+    toast(t("done.failed", { title, message: f.message ? fmt.msgText(f.msg, f.message) : t("common.failed") }), "error");
   }
   if (S.me) await loadLibrary();
   else render();
@@ -2319,7 +2321,7 @@ onJobFinished(async (f) => {
 onPrereqProgress((p) => {
   if (!S.req) return;
   S.req.progress.set(p.id, p);
-  if (p.phase === "error") S.req.errors.set(p.id, p.message ?? t("reqs.installFailed"));
+  if (p.phase === "error") S.req.errors.set(p.id, p.message ? fmt.msgText(p.message_msg, p.message) : t("reqs.installFailed"));
   render();
 });
 

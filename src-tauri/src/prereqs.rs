@@ -14,6 +14,7 @@
 //! reports those as missing; ZIRTOLA_PREREQ_SIMULATE_FAIL=vcredist makes the
 //! first simulated install fail. Simulated installs never run anything.
 
+use crate::state::{CmdError, Msg};
 use serde::Serialize;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -43,6 +44,13 @@ pub struct Item {
     pub advice: Option<String>,
     pub advice_url: Option<String>,
     pub manual_url: Option<String>,
+    // The texts above for the player's language (state::Msg); the English stays the fallback.
+    pub name_msg: Msg,
+    pub description_msg: Msg,
+    /// The parts of `found`, joined with " · ".
+    pub found_msg: Vec<Msg>,
+    pub source_msg: Option<Msg>,
+    pub advice_msg: Option<Msg>,
 }
 
 // ---------------------------------------------------------------- simulation (DEV only)
@@ -99,19 +107,31 @@ pub fn check(input: &CheckInput) -> Vec<Item> {
 fn windows_item() -> Item {
     let (name, display, build) = windows_version();
     let ok = build >= MIN_WINDOWS_BUILD && !simulated_missing("windows");
+    let (found, found_msg) = if simulated_missing("windows") {
+        (sim_text("Windows 10 1909 (18363)"), Msg::new("rq.windows.found").var("os", sim_text("Windows 10 1909")).var("build", 18363))
+    } else {
+        let os = format!("{name} {display}").replace("  ", " ").trim().to_string();
+        (format!("{name} {display} (build {build})").replace("  ", " "), Msg::new("rq.windows.found").var("os", os).var("build", build))
+    };
+    let advice = "Update Windows: Settings → Windows Update.";
     Item {
         id: "windows",
         name: "Windows 10 (22H2) or Windows 11, 64-bit".into(),
         description: "The game needs a recent 64-bit Windows.".into(),
         status: if ok { "ok" } else { "unsupported" },
-        found: if simulated_missing("windows") { sim_text("Windows 10 1909 (18363)") } else { format!("{name} {display} (build {build})").replace("  ", " ") },
+        found,
         required: true,
         fixable: false,
         size_bytes: None,
         source: None,
-        advice: (!ok).then(|| "Update Windows: Settings → Windows Update.".into()),
+        advice: (!ok).then(|| advice.into()),
         advice_url: (!ok).then(|| "https://support.microsoft.com/windows/update-windows-3c5ae7fc-9fb6-9af1-1984-b5e0412c556a".into()),
         manual_url: None,
+        name_msg: Msg::new("rq.windows.name"),
+        description_msg: Msg::new("rq.windows.description"),
+        found_msg: vec![found_msg],
+        source_msg: None,
+        advice_msg: (!ok).then(|| Msg::new("rq.windows.advice")),
     }
 }
 
@@ -167,20 +187,25 @@ pub fn vcrt_ok() -> bool {
 fn vcredist_item(input: &CheckInput) -> Item {
     let found = if simulated_missing("vcredist") { None } else { installed_vcrt() };
     let ok = found.is_some_and(|v| v >= MIN_VCRT);
-    let (source, size) = match in_game_installer(input.game_root.as_deref()) {
-        Some((_, size)) => ("included with the game".to_string(), size),
-        None => ("download from Microsoft (aka.ms)".to_string(), 25 * 1024 * 1024),
+    let (source, source_msg, size) = match in_game_installer(input.game_root.as_deref()) {
+        Some((_, size)) => ("included with the game".to_string(), Msg::new("rq.vcredist.inGame"), size),
+        None => ("download from Microsoft (aka.ms)".to_string(), Msg::new("rq.vcredist.fromMicrosoft"), 25 * 1024 * 1024),
+    };
+    let min = format!("{}.{}", MIN_VCRT.0, MIN_VCRT.1);
+    let (found_text, found_msg) = match found {
+        Some((a, b, c)) if ok => (format!("Version {a}.{b}.{c} installed"), Msg::new("rq.vcredist.installed").var("version", format!("{a}.{b}.{c}"))),
+        Some((a, b, c)) => (
+            format!("Version {a}.{b}.{c} installed; {min} or newer needed"),
+            Msg::new("rq.vcredist.tooOld").var("version", format!("{a}.{b}.{c}")).var("min", &min),
+        ),
+        None => ("Not installed".into(), Msg::new("rq.vcredist.notInstalled")),
     };
     Item {
         id: "vcredist",
         name: "Microsoft Visual C++ Runtime (2015–2022, x64)".into(),
         description: "Code libraries from Microsoft that games built with Visual Studio need to start.".into(),
         status: if ok { "ok" } else { "missing" },
-        found: match found {
-            Some((a, b, c)) if ok => format!("Version {a}.{b}.{c} installed"),
-            Some((a, b, c)) => format!("Version {a}.{b}.{c} installed; {}.{} or newer needed", MIN_VCRT.0, MIN_VCRT.1),
-            None => "Not installed".into(),
-        },
+        found: found_text,
         required: true,
         fixable: !ok,
         size_bytes: (!ok).then_some(size),
@@ -188,6 +213,11 @@ fn vcredist_item(input: &CheckInput) -> Item {
         advice: None,
         advice_url: None,
         manual_url: Some(VCREDIST_INFO_URL.into()),
+        name_msg: Msg::new("rq.vcredist.name"),
+        description_msg: Msg::new("rq.vcredist.description"),
+        found_msg: vec![found_msg],
+        source_msg: (!ok).then_some(source_msg),
+        advice_msg: None,
     }
 }
 
@@ -226,41 +256,54 @@ fn gpu_item() -> Item {
         0x8086 => "https://www.intel.com/content/www/us/en/support/detect.html",
         _ => "https://support.microsoft.com/windows/update-drivers-manually-in-windows-ec62f46c-ff14-c91d-eead-d7126dc1f7b6",
     };
+    let (found, found_msg) = match shown {
+        Some(g) => {
+            let mut s = g.name.clone();
+            let mut parts = Vec::new();
+            if let Some(fl) = g.feature_level.filter(|fl| fl.starts_with("12")) {
+                s.push_str(&format!(" · DirectX 12 (feature level {fl})"));
+                parts.push(Msg::new("rq.gpu.dx12").var("gpu", &g.name).var("level", fl));
+            } else if let Some(fl) = g.feature_level {
+                s.push_str(&format!(" · no DirectX 12 (feature level {fl} only)"));
+                parts.push(Msg::new("rq.gpu.oldDx").var("gpu", &g.name).var("level", fl));
+            } else {
+                s.push_str(" · no DirectX 12");
+                parts.push(Msg::new("rq.gpu.noDx").var("gpu", &g.name));
+            }
+            if let Some((a, b)) = g.shader_model {
+                s.push_str(&format!(" · Shader Model {a}.{b}"));
+                parts.push(Msg::new("rq.gpu.shaderModel").var("version", format!("{a}.{b}")));
+            }
+            if !g.driver.is_empty() {
+                s.push_str(&format!(" · driver {}", g.driver));
+                parts.push(Msg::new("rq.gpu.driver").var("version", &g.driver));
+            }
+            (s, parts)
+        }
+        None => ("No graphics card found".into(), vec![Msg::new("rq.gpu.none")]),
+    };
+    let dx12 = shown.is_some_and(|g| g.feature_level.is_some_and(|fl| fl.starts_with("12")));
     Item {
         id: "gpu",
         name: "Graphics card with DirectX 12 and Shader Model 6".into(),
         description: "The game draws with DirectX 12 (feature level 12_0, Shader Model 6).".into(),
         status: if ok { "ok" } else { "unsupported" },
-        found: match shown {
-            Some(g) => {
-                let mut s = g.name.clone();
-                if let Some(fl) = g.feature_level.filter(|fl| fl.starts_with("12")) {
-                    s.push_str(&format!(" · DirectX 12 (feature level {fl})"));
-                } else if let Some(fl) = g.feature_level {
-                    s.push_str(&format!(" · no DirectX 12 (feature level {fl} only)"));
-                } else {
-                    s.push_str(" · no DirectX 12");
-                }
-                if let Some((a, b)) = g.shader_model {
-                    s.push_str(&format!(" · Shader Model {a}.{b}"));
-                }
-                if !g.driver.is_empty() {
-                    s.push_str(&format!(" · driver {}", g.driver));
-                }
-                s
-            }
-            None => "No graphics card found".into(),
-        },
+        found,
         required: true,
         fixable: false,
         size_bytes: None,
         source: None,
-        advice: (!ok).then(|| match shown {
-            Some(g) if g.feature_level.is_some_and(|fl| fl.starts_with("12")) => "Update your graphics driver. If that doesn't help, this graphics card is too old for the game.".into(),
-            _ => "Update your graphics driver. Older graphics cards without DirectX 12 can't run the game.".into(),
+        advice: (!ok).then(|| match dx12 {
+            true => "Update your graphics driver. If that doesn't help, this graphics card is too old for the game.".into(),
+            false => "Update your graphics driver. Older graphics cards without DirectX 12 can't run the game.".into(),
         }),
         advice_url: (!ok).then(|| vendor_url(shown.map(|g| g.vendor).unwrap_or(0)).into()),
         manual_url: None,
+        name_msg: Msg::new("rq.gpu.name"),
+        description_msg: Msg::new("rq.gpu.description"),
+        found_msg,
+        source_msg: None,
+        advice_msg: (!ok).then(|| Msg::new(if dx12 { "rq.gpu.adviceOld" } else { "rq.gpu.adviceNoDx" })),
     }
 }
 
@@ -342,6 +385,7 @@ fn disk_item(input: &CheckInput) -> Item {
     let ok = free >= need;
     let gb = |b: u64| format!("{:.1} GB", b as f64 / 1e9);
     let drive = input.install_dir.components().next().map(|c| c.as_os_str().to_string_lossy().to_string()).unwrap_or_default();
+    let short = need.saturating_sub(free);
     Item {
         id: "disk",
         name: "Free disk space".into(),
@@ -352,9 +396,14 @@ fn disk_item(input: &CheckInput) -> Item {
         fixable: false,
         size_bytes: None,
         source: None,
-        advice: (!ok).then(|| format!("Free up at least {} on {} (Settings → System → Storage), or install to another drive.", gb(need.saturating_sub(free)), drive)),
+        advice: (!ok).then(|| format!("Free up at least {} on {} (Settings → System → Storage), or install to another drive.", gb(short), drive)),
         advice_url: (!ok).then(|| "https://support.microsoft.com/windows/free-up-drive-space-in-windows-85529ccb-c365-490d-b548-831022bc9b32".into()),
         manual_url: None,
+        name_msg: Msg::new("rq.disk.name"),
+        description_msg: if input.need_bytes > 0 { Msg::new("rq.disk.descriptionSize").bytes("size", input.need_bytes) } else { Msg::new("rq.disk.description") },
+        found_msg: vec![Msg::new("rq.disk.found").bytes("size", free).var("drive", &drive)],
+        source_msg: None,
+        advice_msg: (!ok).then(|| Msg::new("rq.disk.advice").bytes("size", short).var("drive", &drive)),
     }
 }
 
@@ -368,6 +417,21 @@ pub struct Progress {
     pub done: u64,
     pub total: u64,
     pub message: Option<String>,
+    /// `message` for the player's language (state::Msg).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub message_msg: Option<Msg>,
+}
+
+/// A status line: the English and its key.
+type Note = Option<(String, Option<Msg>)>;
+
+fn note(text: &str, key: &'static str) -> Note {
+    Some((text.into(), Some(Msg::new(key))))
+}
+
+/// An install that stopped (code "prereq_failed"): the English and, when the player can act on it, its key.
+fn failed(text: impl Into<String>, msg: Option<Msg>) -> CmdError {
+    CmdError { msg, ..CmdError::new("prereq_failed", text) }
 }
 
 /// Install one fixable item. `emit` reports progress to the UI.
@@ -376,12 +440,15 @@ pub async fn install(
     http: &reqwest::Client,
     game_root: Option<PathBuf>,
     emit: impl Fn(Progress) + Send + Sync,
-) -> Result<(), String> {
+) -> Result<(), CmdError> {
     match id {
         "vcredist" => {}
-        _ => return Err(format!("{id} can't be installed from the launcher.")),
+        _ => return Err(failed(format!("{id} can't be installed from the launcher."), None)),
     }
-    let send = |phase: &'static str, done: u64, total: u64, message: Option<String>| emit(Progress { id: id.into(), phase, done, total, message });
+    let send = |phase: &'static str, done: u64, total: u64, n: Note| {
+        let (message, message_msg) = n.map_or((None, None), |(t, m)| (Some(t), m));
+        emit(Progress { id: id.into(), phase, done, total, message, message_msg })
+    };
 
     #[cfg(debug_assertions)]
     if sim_list("ZIRTOLA_PREREQ_SIMULATE").contains(id) {
@@ -390,45 +457,52 @@ pub async fn install(
 
     let (installer, total) = match in_game_installer(game_root.as_deref()) {
         Some((p, size)) => {
-            send("verify", size, size, Some("Using the copy included with the game".into()));
+            send("verify", size, size, note("Using the copy included with the game", "rq.inst.inGameCopy"));
             (p, size)
         }
         None => download_vcredist(http, &send).await?,
     };
-    send("verify", total, total, Some("Checking Microsoft's signature".into()));
+    send("verify", total, total, note("Checking Microsoft's signature", "rq.inst.checkingSignature"));
     verify_microsoft_signature(&installer)?;
-    send("install", 0, 0, Some("Installing (Windows may ask for permission)".into()));
-    let code = run_elevated(&installer, &["/install", "/quiet", "/norestart"]).await?;
+    send("install", 0, 0, note("Installing (Windows may ask for permission)", "rq.inst.installing"));
+    let code = run_elevated(&installer, &["/install", "/quiet", "/norestart"]).await.map_err(|e| failed(e, None))?;
     match code {
         0 | 1638 => {}
-        3010 => send("install", 0, 0, Some("Installed. Windows recommends a restart, but games can start now.".into())),
-        1223 | 1602 => return Err("Windows' permission prompt was declined, so nothing was installed.".into()),
-        1618 => return Err("Another installation is running. Wait for it to finish, then retry.".into()),
-        other => return Err(format!("Microsoft's installer stopped with code {other}.")),
+        3010 => send("install", 0, 0, note("Installed. Windows recommends a restart, but games can start now.", "rq.inst.restart")),
+        1223 | 1602 => {
+            return Err(failed("Windows' permission prompt was declined, so nothing was installed.", Some(Msg::new("rq.inst.declined"))))
+        }
+        1618 => return Err(failed("Another installation is running. Wait for it to finish, then retry.", Some(Msg::new("rq.inst.busy")))),
+        other => return Err(failed(format!("Microsoft's installer stopped with code {other}."), Some(Msg::new("rq.inst.exitCode").var("code", other)))),
     }
     if installed_vcrt().is_some_and(|v| v >= MIN_VCRT) {
         send("done", total, total, None);
         Ok(())
     } else {
-        Err("The installer finished, but the runtime still isn't there. Try installing it manually from Microsoft.".into())
+        Err(failed(
+            "The installer finished, but the runtime still isn't there. Try installing it manually from Microsoft.",
+            Some(Msg::new("rq.inst.stillMissing")),
+        ))
     }
 }
 
+// The simulation's texts are for testing and stay English.
 #[cfg(debug_assertions)]
-async fn simulate_install(id: &str, send: &(impl Fn(&'static str, u64, u64, Option<String>) + Sync)) -> Result<(), String> {
+async fn simulate_install(id: &str, send: &(impl Fn(&'static str, u64, u64, Note) + Sync)) -> Result<(), CmdError> {
+    let sim = |s: &str| Some((s.to_string(), None));
     let total = 25 * 1024 * 1024u64;
     for step in 1..=20u64 {
         tokio::time::sleep(std::time::Duration::from_millis(90)).await;
-        send("download", total * step / 20, total, Some("Downloading from Microsoft (simulated)".into()));
+        send("download", total * step / 20, total, sim("Downloading from Microsoft (simulated)"));
     }
-    send("verify", total, total, Some("Checking Microsoft's signature (simulated)".into()));
+    send("verify", total, total, sim("Checking Microsoft's signature (simulated)"));
     tokio::time::sleep(std::time::Duration::from_millis(400)).await;
-    send("install", 0, 0, Some("Installing (simulated: Windows would ask for permission here)".into()));
+    send("install", 0, 0, sim("Installing (simulated: Windows would ask for permission here)"));
     tokio::time::sleep(std::time::Duration::from_millis(1200)).await;
     let fail = sim_list("ZIRTOLA_PREREQ_SIMULATE_FAIL").contains(id)
         && SIM_FAILED_ONCE.lock().unwrap().get_or_insert_with(HashSet::new).insert(id.to_string());
     if fail {
-        return Err("Microsoft's installer stopped with code 1603 (simulated failure).".into());
+        return Err(failed("Microsoft's installer stopped with code 1603 (simulated failure).", None));
     }
     SIM_INSTALLED.lock().unwrap().get_or_insert_with(HashSet::new).insert(id.to_string());
     send("done", total, total, None);
@@ -437,38 +511,39 @@ async fn simulate_install(id: &str, send: &(impl Fn(&'static str, u64, u64, Opti
 
 async fn download_vcredist(
     http: &reqwest::Client,
-    send: &(impl Fn(&'static str, u64, u64, Option<String>) + Sync),
-) -> Result<(PathBuf, u64), String> {
+    send: &(impl Fn(&'static str, u64, u64, Note) + Sync),
+) -> Result<(PathBuf, u64), CmdError> {
     use futures::StreamExt;
+    let io = |e: std::io::Error| failed(e.to_string(), None);
     let dir = std::env::temp_dir().join("zirtola-prereqs");
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(&dir).map_err(io)?;
     let path = dir.join("vc_redist.x64.exe");
     let resp = http
         .get(VCREDIST_URL)
         .send()
         .await
         .and_then(|r| r.error_for_status())
-        .map_err(|e| format!("Couldn't download from Microsoft: {e}"))?;
+        .map_err(|e| failed(format!("Couldn't download from Microsoft: {e}"), Some(Msg::new("rq.inst.downloadFailed").var("error", &e))))?;
     let total = resp.content_length().unwrap_or(25 * 1024 * 1024);
-    let mut file = std::fs::File::create(&path).map_err(|e| e.to_string())?;
+    let mut file = std::fs::File::create(&path).map_err(io)?;
     let mut done = 0u64;
     let mut stream = resp.bytes_stream();
     while let Some(chunk) = stream.next().await {
-        let chunk = chunk.map_err(|e| format!("Download interrupted: {e}"))?;
-        std::io::Write::write_all(&mut file, &chunk).map_err(|e| e.to_string())?;
+        let chunk = chunk.map_err(|e| failed(format!("Download interrupted: {e}"), Some(Msg::new("rq.inst.interrupted").var("error", &e))))?;
+        std::io::Write::write_all(&mut file, &chunk).map_err(io)?;
         done += chunk.len() as u64;
-        send("download", done, total, Some("Downloading from Microsoft".into()));
+        send("download", done, total, note("Downloading from Microsoft", "rq.inst.downloading"));
     }
     Ok((path, done))
 }
 
 /// Authenticode must be valid and signed by Microsoft Corporation.
-fn verify_microsoft_signature(path: &Path) -> Result<(), String> {
+fn verify_microsoft_signature(path: &Path) -> Result<(), CmdError> {
     let out = powershell(
         "Import-Module Microsoft.PowerShell.Security; $s = Get-AuthenticodeSignature -LiteralPath $env:ZIRTOLA_FILE; Write-Output ('{0}|{1}' -f $s.Status, $s.SignerCertificate.Subject)",
         path,
     )
-    .map_err(|e| format!("Couldn't check the installer's signature: {e}"))?;
+    .map_err(|e| failed(format!("Couldn't check the installer's signature: {e}"), Some(Msg::new("rq.inst.signatureCheckFailed").var("error", &e))))?;
     let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
     let (status, subject) = text.split_once('|').unwrap_or((text.as_str(), ""));
     if status == "Valid" && subject.contains("O=Microsoft Corporation") {
@@ -476,7 +551,10 @@ fn verify_microsoft_signature(path: &Path) -> Result<(), String> {
     } else {
         let _ = std::fs::remove_file(path).ok().filter(|_| path.starts_with(std::env::temp_dir()));
         let why = if status.is_empty() { String::from_utf8_lossy(&out.stderr).lines().next().unwrap_or("no result").trim().to_string() } else { status.to_string() };
-        Err(format!("The installer isn't validly signed by Microsoft ({why}), so it was not run."))
+        Err(failed(
+            format!("The installer isn't validly signed by Microsoft ({why}), so it was not run."),
+            Some(Msg::new("rq.inst.unsigned").var("why", why)),
+        ))
     }
 }
 
@@ -526,6 +604,77 @@ mod tests {
             if i.status != "ok" && !i.fixable {
                 assert!(i.advice.is_some(), "{} needs advice when red", i.id);
             }
+        }
+    }
+
+    /// Every text the requirements screen shows has a key whose English (ui/src/i18n/en.ts) says the same thing.
+    #[test]
+    fn every_item_carries_keys_that_say_the_same_in_english() {
+        use crate::state::msg_test::{assert_says, english};
+        for need_bytes in [0, 423_245_046, u64::MAX / 4] {
+            let items = check(&CheckInput { need_bytes, install_dir: std::env::temp_dir(), game_root: None });
+            for i in &items {
+                assert!(i.name_msg.key.starts_with("rq."), "{}", i.id);
+                assert_says(&i.name_msg, &i.name);
+                assert_says(&i.description_msg, &i.description);
+                assert!(!i.found_msg.is_empty(), "{} has no found key", i.id);
+                assert_eq!(i.found_msg.iter().map(english).collect::<Vec<_>>().join(" · "), i.found, "{}", i.id);
+                assert_eq!(i.advice.is_some(), i.advice_msg.is_some(), "{}", i.id);
+                if let (Some(m), Some(t)) = (&i.advice_msg, &i.advice) {
+                    assert_says(m, t);
+                }
+                assert_eq!(i.source.is_some(), i.source_msg.is_some(), "{}", i.id);
+                if let (Some(m), Some(t)) = (&i.source_msg, &i.source) {
+                    assert_says(m, t);
+                }
+            }
+            // a disk that can't hold it: the advice names the shortfall
+            let disk = items.iter().find(|i| i.id == "disk").unwrap();
+            if need_bytes == u64::MAX / 4 {
+                assert!(disk.advice_msg.as_ref().is_some_and(|m| m.key == "rq.disk.advice"));
+            }
+        }
+    }
+
+    #[test]
+    fn install_failures_carry_keys() {
+        use crate::state::msg_test::assert_says;
+        let f = std::env::temp_dir().join("zirtola-unsigned-test-2.exe");
+        std::fs::write(&f, b"MZ not really an installer").unwrap();
+        let e = verify_microsoft_signature(&f).unwrap_err();
+        let _ = std::fs::remove_file(&f);
+        assert_eq!(e.code, "prereq_failed");
+        assert_says(e.msg.as_ref().expect("key"), &e.message);
+        // the GPU line's parts this PC may not show
+        assert_says(&Msg::new("rq.gpu.oldDx").var("gpu", "HD 4000").var("level", "11_0"), "HD 4000 · no DirectX 12 (feature level 11_0 only)");
+        assert_says(&Msg::new("rq.gpu.noDx").var("gpu", "HD 4000"), "HD 4000 · no DirectX 12");
+        assert_says(&Msg::new("rq.gpu.none"), "No graphics card found");
+        assert_says(&Msg::new("rq.gpu.adviceOld"), "Update your graphics driver. If that doesn't help, this graphics card is too old for the game.");
+        assert_says(&Msg::new("rq.gpu.adviceNoDx"), "Update your graphics driver. Older graphics cards without DirectX 12 can't run the game.");
+        assert_says(&Msg::new("rq.vcredist.tooOld").var("version", "14.38.33130").var("min", "14.50"), "Version 14.38.33130 installed; 14.50 or newer needed");
+        assert_says(&Msg::new("rq.vcredist.notInstalled"), "Not installed");
+        assert_says(&Msg::new("rq.vcredist.inGame"), "included with the game");
+        assert_says(&Msg::new("rq.vcredist.fromMicrosoft"), "download from Microsoft (aka.ms)");
+        assert_says(&Msg::new("rq.windows.advice"), "Update Windows: Settings → Windows Update.");
+        for (text, key) in [
+            ("Using the copy included with the game", "rq.inst.inGameCopy"),
+            ("Checking Microsoft's signature", "rq.inst.checkingSignature"),
+            ("Installing (Windows may ask for permission)", "rq.inst.installing"),
+            ("Installed. Windows recommends a restart, but games can start now.", "rq.inst.restart"),
+            ("Downloading from Microsoft", "rq.inst.downloading"),
+        ] {
+            assert_says(&Msg::new(key), text);
+        }
+        for (m, text) in [
+            (Msg::new("rq.inst.declined"), "Windows' permission prompt was declined, so nothing was installed."),
+            (Msg::new("rq.inst.busy"), "Another installation is running. Wait for it to finish, then retry."),
+            (Msg::new("rq.inst.exitCode").var("code", 1603), "Microsoft's installer stopped with code 1603."),
+            (Msg::new("rq.inst.stillMissing"), "The installer finished, but the runtime still isn't there. Try installing it manually from Microsoft."),
+            (Msg::new("rq.inst.downloadFailed").var("error", "x"), "Couldn't download from Microsoft: x"),
+            (Msg::new("rq.inst.interrupted").var("error", "x"), "Download interrupted: x"),
+            (Msg::new("rq.inst.signatureCheckFailed").var("error", "x"), "Couldn't check the installer's signature: x"),
+        ] {
+            assert_says(&m, text);
         }
     }
 

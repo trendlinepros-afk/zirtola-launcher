@@ -6,7 +6,7 @@
 //!                      reused_bytes, download_bytes, speed_bps, eta_s }`
 //! * `job-finished`  `{ game_id, kind, ok, paused, code, message }`
 
-use crate::state::{AppState, CmdError, Job, JobKind};
+use crate::state::{AppState, CmdError, Job, JobKind, Msg};
 use serde::Serialize;
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -35,7 +35,11 @@ pub struct FinishedEvent {
     pub ok: bool,
     pub paused: bool,
     pub code: Option<String>,
+    /// English, for the log and as the UI's fallback.
     pub message: Option<String>,
+    /// `message` for the player's language.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub msg: Option<Msg>,
 }
 
 struct Meter {
@@ -157,6 +161,7 @@ pub fn spawn_install(
                 paused: false,
                 code: None,
                 message: None,
+                msg: None,
             },
             Err(JobError::Paused) => FinishedEvent {
                 game_id,
@@ -165,6 +170,7 @@ pub fn spawn_install(
                 paused: true,
                 code: Some("paused".into()),
                 message: None,
+                msg: None,
             },
             Err(JobError::Failed(e)) => FinishedEvent {
                 game_id,
@@ -173,6 +179,7 @@ pub fn spawn_install(
                 paused: false,
                 code: Some(e.code),
                 message: Some(e.message),
+                msg: e.msg,
             },
         };
         finish(&app, ev);
@@ -203,21 +210,24 @@ impl From<anyhow::Error> for JobError {
 fn map_install_error(e: InstallError) -> JobError {
     match e {
         InstallError::Cancelled => JobError::Paused,
-        InstallError::InsufficientSpace { needed, available } => JobError::Failed(CmdError::new(
-            "disk_full",
-            format!(
-                "Not enough disk space: {:.1} GB needed, {:.1} GB free.",
-                needed as f64 / 1e9,
-                available as f64 / 1e9
-            ),
-        )),
-        InstallError::FileInUse(p) => JobError::Failed(CmdError::new(
-            "file_in_use",
-            format!("{p} is in use. Close the game and try again."),
-        )),
-        InstallError::ChunkUrlExpired => {
-            JobError::Failed(CmdError::new("link_expired", "The download link expired."))
-        }
+        InstallError::InsufficientSpace { needed, available } => JobError::Failed(
+            CmdError::new(
+                "disk_full",
+                format!(
+                    "Not enough disk space: {:.1} GB needed, {:.1} GB free.",
+                    needed as f64 / 1e9,
+                    available as f64 / 1e9
+                ),
+            )
+            .with_msg(Msg::new("err.diskFull").bytes("needed", needed).bytes("free", available)),
+        ),
+        InstallError::FileInUse(p) => JobError::Failed(
+            CmdError::new("file_in_use", format!("{p} is in use. Close the game and try again."))
+                .with_msg(Msg::new("err.fileInUse").var("path", p)),
+        ),
+        InstallError::ChunkUrlExpired => JobError::Failed(
+            CmdError::new("link_expired", "The download link expired.").with_msg(Msg::new("err.linkExpired")),
+        ),
         InstallError::Other(e) => JobError::Failed(e.into()),
     }
 }
@@ -299,6 +309,7 @@ async fn run_install(
                             "no_build",
                             "This game has no public build to download yet. If a beta build is out, it needs Beta access on your account.",
                         )
+                        .with_msg(Msg::new("err.noBuild"))
                         .into())
                     }
                 }
@@ -354,6 +365,7 @@ async fn run_install(
                         "game_open",
                         "The game is still open. Close it, then press Update again.",
                     )
+                    .with_msg(Msg::new("err.gameOpen"))
                     .into());
                 }
                 let leftovers: Vec<_> = procs.iter().filter(|p| p.age_s > 60).collect();
@@ -371,6 +383,7 @@ async fn run_install(
                         "game_stuck",
                         "The game is still running in the background and could not be closed. End it in Task Manager (or restart the PC), then press Update again.",
                     )
+                    .with_msg(Msg::new("err.gameStuck"))
                     .into());
                 }
                 if !procs.is_empty() {
@@ -378,6 +391,7 @@ async fn run_install(
                         "game_open",
                         "The game is starting or still closing. Wait a moment, then press Update again.",
                     )
+                    .with_msg(Msg::new("err.gameStarting"))
                     .into());
                 }
                 return Err(CmdError::new(
@@ -386,6 +400,7 @@ async fn run_install(
                         "Windows would not let the launcher replace {path}, and the game is not running. An antivirus scan or the folder's permissions can cause this: wait a moment and press Update again, or run the launcher as administrator once."
                     ),
                 )
+                .with_msg(Msg::new("err.fileLocked").var("path", &path))
                 .into());
             }
             Err(e) => return Err(map_install_error(e)),
@@ -395,6 +410,7 @@ async fn run_install(
         "link_expired",
         "The download server kept rejecting the download link.",
     )
+    .with_msg(Msg::new("err.linkRejected"))
     .into())
 }
 
@@ -405,13 +421,14 @@ pub fn spawn_verify(app: AppHandle, game_id: String, root: PathBuf, cancel: Canc
         let kind = JobKind::Verify;
         let res = run_verify(&app, &game_id, &root, cancel).await;
         let ev = match res {
-            Ok(msg) => FinishedEvent {
+            Ok((message, msg)) => FinishedEvent {
                 game_id,
                 kind,
                 ok: true,
                 paused: false,
                 code: None,
-                message: Some(msg),
+                message: Some(message),
+                msg: Some(msg),
             },
             Err(JobError::Paused) => FinishedEvent {
                 game_id,
@@ -420,6 +437,7 @@ pub fn spawn_verify(app: AppHandle, game_id: String, root: PathBuf, cancel: Canc
                 paused: true,
                 code: Some("paused".into()),
                 message: None,
+                msg: None,
             },
             Err(JobError::Failed(e)) => FinishedEvent {
                 game_id,
@@ -428,6 +446,7 @@ pub fn spawn_verify(app: AppHandle, game_id: String, root: PathBuf, cancel: Canc
                 paused: false,
                 code: Some(e.code),
                 message: Some(e.message),
+                msg: e.msg,
             },
         };
         finish(&app, ev);
@@ -439,7 +458,7 @@ async fn run_verify(
     game_id: &str,
     root: &std::path::Path,
     cancel: CancellationToken,
-) -> Result<String, JobError> {
+) -> Result<(String, Msg), JobError> {
     let state = app.state::<AppState>();
     let progress = progress_emitter(app.clone(), game_id.to_string(), JobKind::Verify);
     let Some((_, installed)) = install::installed_manifest(root)? else {
@@ -447,6 +466,7 @@ async fn run_verify(
             "not_installed",
             "No completed install was found in that folder.",
         )
+        .with_msg(Msg::new("err.noInstallInFolder"))
         .into());
     };
     let report =
@@ -456,7 +476,8 @@ async fn run_verify(
             Err(e) => return Err(e.into()),
         };
     if report.is_ok() {
-        return Ok(format!("All {} files are intact.", installed.files.len()));
+        let n = installed.files.len();
+        return Ok((format!("All {n} files are intact."), Msg::new("job.allIntact").var("count", n)));
     }
     let broken: HashSet<String> = report
         .damaged
@@ -498,6 +519,7 @@ async fn run_verify(
                 "version_gone",
                 "This version is no longer available. Update the game instead.",
             )
+            .with_msg(Msg::new("err.versionGone"))
             .into());
         }
         let opts = ApplyOptions {
@@ -510,7 +532,7 @@ async fn run_verify(
             space_margin: 256 << 20,
         };
         match install::apply(root, &resp.signed_manifest, &manifest, opts).await {
-            Ok(()) => return Ok(format!("Repaired {count} file(s).")),
+            Ok(()) => return Ok((format!("Repaired {count} file(s)."), Msg::new("job.repaired").var("count", count))),
             Err(InstallError::ChunkUrlExpired) => continue,
             Err(e) => return Err(map_install_error(e)),
         }
@@ -519,6 +541,7 @@ async fn run_verify(
         "link_expired",
         "The download server kept rejecting the download link.",
     )
+    .with_msg(Msg::new("err.linkRejected"))
     .into())
 }
 
@@ -563,6 +586,7 @@ pub fn spawn_uninstall(app: AppHandle, game_id: String, root: PathBuf) {
             ok: res.is_ok(),
             paused: false,
             code: res.as_ref().err().map(|e| e.code.clone()),
+            msg: res.as_ref().err().and_then(|e| e.msg.clone()),
             message: res.err().map(|e| e.message),
         };
         finish(&app, ev);
@@ -583,5 +607,25 @@ mod beta_fallback_tests {
         // any other refusal is reported as it is
         assert!(!f("not_entitled", true, "live"));
         assert!(!f("network", true, "live"));
+    }
+}
+
+#[cfg(test)]
+mod message_tests {
+    use super::*;
+    use crate::state::msg_test::assert_says;
+
+    #[test]
+    fn install_failures_carry_keys_that_say_the_same_in_english() {
+        let errors = [
+            InstallError::InsufficientSpace { needed: 12_345_000_000, available: 2_500_000_000 },
+            InstallError::FileInUse("GranitePit.pak".into()),
+            InstallError::ChunkUrlExpired,
+        ];
+        for e in errors {
+            let JobError::Failed(e) = map_install_error(e) else { panic!("not a failure") };
+            assert_says(e.msg.as_ref().expect(&e.code), &e.message);
+        }
+        assert!(matches!(map_install_error(InstallError::Cancelled), JobError::Paused));
     }
 }

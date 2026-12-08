@@ -2,7 +2,7 @@
 
 use crate::auth;
 use crate::jobs::{self, PLATFORM};
-use crate::state::{dev_mode, AppState, CmdError, CmdResult, JobKind, Settings};
+use crate::state::{dev_mode, AppState, CmdError, CmdResult, JobKind, Msg, Settings};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -62,13 +62,26 @@ pub async fn sign_in(app: AppHandle, state: State<'_, AppState>) -> CmdResult<Me
         .await
         .map_err(|e| match e.downcast::<zirtola_core::api::ApiError>() {
             Ok(api) => CmdError::from(api),
-            Err(e) => CmdError::new("sign_in_failed", format!("{e:#}")),
+            Err(e) => sign_in_failed(format!("{e:#}")),
         })?;
     let me = state.start_session(tokens).await?;
     crate::playtime::clear_cache();
     tauri::async_runtime::spawn(crate::reports::report_hardware_if_needed(app.clone()));
     tauri::async_runtime::spawn(crate::playtime::flush(app));
     Ok(me)
+}
+
+/// auth.rs' reasons, with a key for the ones a player meets. "sign-in cancelled" stays plain: the UI recognises it
+/// and says nothing.
+fn sign_in_failed(text: String) -> CmdError {
+    let msg = if text == "sign-in timed out" {
+        Some(Msg::new("err.signInTimedOut"))
+    } else {
+        text.strip_prefix("sign-in was not completed (")
+            .and_then(|r| r.strip_suffix(')'))
+            .map(|why| Msg::new("err.signInIncomplete").var("error", why))
+    };
+    CmdError { msg, ..CmdError::new("sign_in_failed", text) }
 }
 
 #[tauri::command]
@@ -98,7 +111,8 @@ pub async fn redeem_key(state: State<'_, AppState>, key: String) -> CmdResult<Re
         return Err(CmdError::new(
             "invalid_key",
             "That doesn't look like a Zirtola key.",
-        ));
+        )
+        .with_msg(Msg::new("err.invalidKey")));
     }
     state
         .authed(|at| {
@@ -340,10 +354,11 @@ fn check_install_dir(path: &Path, game_id: &str) -> CmdResult<()> {
         return Err(CmdError::new(
             "bad_folder",
             "Choose a folder, not the root of a drive.",
-        ));
+        )
+        .with_msg(Msg::new("err.folderIsRoot")));
     }
     if path.is_file() {
-        return Err(CmdError::new("bad_folder", "That path is a file."));
+        return Err(CmdError::new("bad_folder", "That path is a file.").with_msg(Msg::new("err.folderIsFile")));
     }
     if path.exists() {
         if let Some((_, m)) = install::installed_manifest(path)? {
@@ -351,7 +366,8 @@ fn check_install_dir(path: &Path, game_id: &str) -> CmdResult<()> {
                 return Err(CmdError::new(
                     "bad_folder",
                     "That folder contains a different game.",
-                ));
+                )
+                .with_msg(Msg::new("err.folderOtherGame")));
             }
             return Ok(()); // existing install of this game: adopt and update/repair it
         }
@@ -363,7 +379,8 @@ fn check_install_dir(path: &Path, game_id: &str) -> CmdResult<()> {
             return Err(CmdError::new(
                 "bad_folder",
                 "That folder is not empty. Choose an empty folder or a new one.",
-            ));
+            )
+            .with_msg(Msg::new("err.folderNotEmpty")));
         }
     }
     Ok(())
@@ -385,7 +402,7 @@ pub async fn install_game(
     let root = PathBuf::from(path);
     check_install_dir(&root, &game_id)?;
     std::fs::create_dir_all(&root)
-        .map_err(|e| CmdError::new("bad_folder", format!("Could not create the folder: {e}")))?;
+        .map_err(|e| CmdError::new("bad_folder", format!("Could not create the folder: {e}")).with_msg(Msg::new("err.folderCreate").var("error", e)))?;
     let cancel = jobs::begin(&state, &game_id, JobKind::Install)?;
     jobs::spawn_install(app, game_id, root, JobKind::Install, cancel);
     Ok(())
@@ -398,7 +415,15 @@ async fn install_root(state: &AppState, game_id: &str) -> CmdResult<PathBuf> {
         .await
         .get(game_id)
         .map(|r| r.path.clone())
-        .ok_or_else(|| CmdError::new("not_installed", "This game is not installed."))
+        .ok_or_else(not_installed)
+}
+
+fn not_installed() -> CmdError {
+    CmdError::new("not_installed", "This game is not installed.").with_msg(Msg::new("err.notInstalled"))
+}
+
+fn wait_for_task() -> CmdError {
+    CmdError::new("busy", "Wait for the current task to finish.").with_msg(Msg::new("err.waitForTask"))
 }
 
 /// Update to the latest version, or resume a paused install/update.
@@ -461,10 +486,13 @@ pub async fn delete_game_saves(state: State<'_, AppState>, game_id: String) -> C
         .ok_or_else(|| CmdError::new("bad_game", "Unknown game."))?;
     let raw = game
         .save_location
-        .ok_or_else(|| CmdError::new("no_saves", "This game doesn't say where it keeps its saves."))?;
+        .ok_or_else(|| CmdError::new("no_saves", "This game doesn't say where it keeps its saves.").with_msg(Msg::new("err.noSaves")))?;
     let dir = crate::saves::resolve_save_dir(&raw).map_err(|e| CmdError::new("bad_save_dir", e))?;
     if dir.exists() {
-        std::fs::remove_dir_all(&dir).map_err(|e| CmdError::new("delete_failed", format!("Couldn't delete {}: {e}", dir.display())))?;
+        std::fs::remove_dir_all(&dir).map_err(|e| {
+            CmdError::new("delete_failed", format!("Couldn't delete {}: {e}", dir.display()))
+                .with_msg(Msg::new("err.deleteFailed").var("path", dir.display()).var("error", e))
+        })?;
     }
     Ok(dir.display().to_string())
 }
@@ -482,7 +510,7 @@ pub fn resolve_save_location(raw: String) -> CmdResult<String> {
 pub fn pause_job(state: State<'_, AppState>, game_id: String) -> CmdResult<()> {
     if let Some(j) = state.jobs.lock().unwrap().get(&game_id) {
         if j.kind == JobKind::Uninstall {
-            return Err(CmdError::new("busy", "Uninstall can't be paused."));
+            return Err(CmdError::new("busy", "Uninstall can't be paused.").with_msg(Msg::new("err.uninstallNoPause")));
         }
         j.cancel.cancel();
     }
@@ -517,21 +545,15 @@ pub async fn launch_game(
     // join ticket in the environment (never on the command line, where other programs can read it).
     if let Some(j) = &join {
         if !crate::social::valid_id(&j.invite_id) || !j.ticket.as_deref().map_or(true, crate::social::valid_ticket) {
-            return Err(CmdError::new("bad_request", "That invite can't be used."));
+            return Err(CmdError::new("bad_request", "That invite can't be used.").with_msg(Msg::new("err.inviteUnusable")));
         }
     }
     if state.job_running(&game_id).is_some() {
-        return Err(CmdError::new(
-            "busy",
-            "Wait for the current task to finish.",
-        ));
+        return Err(wait_for_task());
     }
     let root = install_root(&state, &game_id).await?;
     let Some((_, m)) = install::installed_manifest(&root)? else {
-        return Err(CmdError::new(
-            "not_installed",
-            "This game is not installed.",
-        ));
+        return Err(not_installed());
     };
     // An invite while the game is already open: the running game picks it up itself (its Multiplayer menu and toast
     // poll the same invites), so no second copy.
@@ -539,7 +561,8 @@ pub async fn launch_game(
         return Err(CmdError::new(
             "already_running",
             "The game is already open: the invite is waiting in its Multiplayer menu.",
-        ));
+        )
+        .with_msg(Msg::new("err.alreadyOpen")));
     }
     let device_id = state.device_id();
     // A hardware label, not the computer name (which often contains the user's name).
@@ -586,7 +609,8 @@ pub async fn launch_game(
                 return Err(CmdError::new(
                     "launch_failed",
                     "The game's program is missing. Press Verify and repair files, then Play.",
-                ));
+                )
+                .with_msg(Msg::new("err.programMissing")));
             }
             install::LaunchTarget { exe, lead_args: vec![] }
         }
@@ -611,14 +635,15 @@ async fn launch_refused(
     e: std::io::Error,
 ) -> CmdError {
     let Some(code) = e.raw_os_error() else {
-        return CmdError::new("launch_failed", format!("The game couldn't start: {e}"));
+        return CmdError::new("launch_failed", format!("The game couldn't start: {e}")).with_msg(Msg::new("err.couldntStart").var("error", e));
     };
     let exe_name = exe.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
     let help = crate::ue_launch::launch_help(code, &exe_name, crate::ue_launch::help_url(state.api.base()));
     log::warn!("game did not start: {} ({e})", help.reason);
     crate::startup::note(format!("game did not start: {}", help.reason));
     let report = crate::reports::launch_failure(app, m, title, &help).await;
-    let mut err = CmdError::new("launch_blocked", format!("{} {}", help.title, help.message));
+    let mut err = CmdError::new("launch_blocked", format!("{} {}", help.title, help.message))
+        .with_msg(Msg::new("err.launchBlocked").msg("title", help.title_msg.clone()).msg("message", help.message_msg.clone()));
     err.details = Some(serde_json::json!({ "help": help, "report": report }));
     err
 }
@@ -779,7 +804,7 @@ pub async fn set_branch(state: State<'_, AppState>, game_id: String, branch: Str
         return Err(CmdError::new("bad_request", "Unknown channel."));
     }
     if state.job_running(&game_id).is_some() {
-        return Err(CmdError::new("busy", "Wait for the current task to finish."));
+        return Err(wait_for_task());
     }
     if branch != "live" {
         let ents = state
@@ -791,12 +816,12 @@ pub async fn set_branch(state: State<'_, AppState>, game_id: String, branch: Str
             .entitlements;
         let licence = ents.iter().find(|e| e.game_id == game_id).map(|e| e.branches.clone()).unwrap_or_default();
         if !channel_allowed(&branch, &licence) {
-            return Err(CmdError::new("not_entitled", "Your licence doesn't include that channel."));
+            return Err(CmdError::new("not_entitled", "Your licence doesn't include that channel.").with_msg(Msg::new("err.channelNotIncluded")));
         }
     }
     let mut reg = state.registry.lock().await;
     let Some(mut rec) = reg.get(&game_id).cloned() else {
-        return Err(CmdError::new("not_installed", "Install the game first."));
+        return Err(CmdError::new("not_installed", "Install the game first.").with_msg(Msg::new("err.installFirst")));
     };
     rec.branch = branch;
     reg.put(rec);
@@ -884,7 +909,8 @@ pub async fn set_settings(
         return Err(CmdError::new(
             "bad_folder",
             "The library folder must be a full path.",
-        ));
+        )
+        .with_msg(Msg::new("err.libraryNotAbsolute")));
     }
     let mut s = settings;
     s.parallel_downloads = s.parallel_downloads.clamp(1, 32);
@@ -954,10 +980,11 @@ pub async fn install_launcher_update(app: AppHandle, state: State<'_, AppState>)
         return Err(CmdError::new(
             "busy",
             "Pause or finish downloads before updating the launcher.",
-        ));
+        )
+        .with_msg(Msg::new("err.pauseBeforeLauncherUpdate")));
     }
     let Some(updater) = launcher_updater(&app, &state).await? else {
-        return Err(CmdError::new("signed_out", "Sign in to update the launcher."));
+        return Err(CmdError::new("signed_out", "Sign in to update the launcher.").with_msg(Msg::new("err.signInToUpdate")));
     };
     let Some(update) = updater
         .check()
@@ -1016,12 +1043,12 @@ pub async fn prereqs_install(app: AppHandle, state: State<'_, AppState>, ids: Ve
             let _ = handle.emit("prereq-progress", &p);
         })
         .await;
-        if let Err(message) = r {
+        if let Err(e) = r {
             let _ = app.emit(
                 "prereq-progress",
-                &crate::prereqs::Progress { id: id.clone(), phase: "error", done: 0, total: 0, message: Some(message.clone()) },
+                &crate::prereqs::Progress { id: id.clone(), phase: "error", done: 0, total: 0, message: Some(e.message.clone()), message_msg: e.msg.clone() },
             );
-            return Err(CmdError::new("prereq_failed", message));
+            return Err(e);
         }
     }
     Ok(())
@@ -1040,6 +1067,38 @@ async fn prereq_input(state: &AppState, game_id: Option<&str>, need_bytes: Optio
             None => state.settings.lock().await.library_dir.clone(),
         },
         game_root: rec.filter(|_| installed).map(|r| r.path),
+    }
+}
+
+#[cfg(test)]
+mod message_tests {
+    use super::*;
+    use crate::state::msg_test::assert_says;
+
+    #[test]
+    fn sign_in_failures_a_player_meets_carry_keys() {
+        for text in ["sign-in timed out", "sign-in was not completed (access_denied)"] {
+            let e = sign_in_failed(text.into());
+            assert_eq!(e.code, "sign_in_failed");
+            assert_says(e.msg.as_ref().expect(text), text);
+        }
+        // the UI recognises a cancelled sign-in by its English and says nothing
+        assert!(sign_in_failed("sign-in cancelled".into()).msg.is_none());
+        assert!(sign_in_failed("authorization endpoint must be http(s)".into()).msg.is_none());
+    }
+
+    #[test]
+    fn folder_and_game_errors_say_the_same_in_english() {
+        for e in [check_install_dir(Path::new("relative"), "dirt-simulator").unwrap_err(), not_installed(), wait_for_task()] {
+            assert_says(e.msg.as_ref().unwrap(), &e.message);
+        }
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("x.txt"), b"x").unwrap();
+        let e = check_install_dir(dir.path(), "dirt-simulator").unwrap_err();
+        assert_eq!(e.msg.as_ref().map(|m| m.key), Some("err.folderNotEmpty"));
+        assert_says(e.msg.as_ref().unwrap(), &e.message);
+        let e = check_install_dir(&dir.path().join("x.txt"), "dirt-simulator").unwrap_err();
+        assert_says(e.msg.as_ref().unwrap(), &e.message);
     }
 }
 

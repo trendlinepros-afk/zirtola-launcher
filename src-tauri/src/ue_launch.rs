@@ -15,6 +15,7 @@
 
 use std::path::{Path, PathBuf};
 use zirtola_core::install::{self, LaunchTarget};
+use crate::state::Msg;
 use zirtola_core::manifest::Manifest;
 
 /// The website's Windows install help (`/help/installing-on-windows`), the part about a blocked game.
@@ -168,12 +169,16 @@ pub fn direct_target(root: &Path, m: &Manifest) -> Option<LaunchTarget> {
 pub struct LaunchHelp {
     /// Windows' error code (or the bootstrap's 9005 when it is all we have).
     pub code: i32,
-    /// Short reason, used as the report's summary ("Windows blocked the game: antivirus").
+    /// Short reason, used as the report's summary ("Windows blocked the game: antivirus"). Stays English.
     pub reason: String,
     pub title: String,
     pub message: String,
     pub steps: Vec<String>,
     pub help_url: Option<String>,
+    // The texts above for the player's language (state::Msg); the English stays the fallback.
+    pub title_msg: Msg,
+    pub message_msg: Msg,
+    pub steps_msg: Vec<Msg>,
 }
 
 /// The website's help page for a launcher whose API base is `api_base` (`https://www.zirtola.com/api/launcher`).
@@ -186,92 +191,108 @@ pub fn help_url(api_base: &str) -> Option<String> {
 }
 
 /// Map a Windows error from starting the game (or the bootstrap's 9005) to what the player should do.
+/// Each text is (key in ui/src/i18n/en.ts, the same English with `{exe}` and `{code}` as placeholders).
 pub fn launch_help(code: i32, exe_name: &str, help_url: Option<String>) -> LaunchHelp {
-    let s = |v: &[&str]| v.iter().map(|x| x.replace("{exe}", exe_name)).collect::<Vec<_>>();
-    let (reason, title, message, steps): (&str, &str, String, Vec<String>) = match code {
+    type Line = (&'static str, &'static str);
+    const VERIFY_THEN_PLAY: Line = ("lh.verifyThenPlay", "In the launcher, press Verify and repair files, then press Play.");
+    const COULD_NOT_START: Line = ("lh.couldNotStart.title", "Windows couldn't start the game");
+    let (reason, title, message, steps): (&str, Line, Line, Vec<Line>) = match code {
         // ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND, ERROR_BAD_EXE_FORMAT
         2 | 3 | 193 => (
             "game file missing",
-            "A game file is missing",
-            format!("Windows couldn't find {exe_name} in the game's folder. An antivirus may have removed it, or the install is incomplete."),
-            s(&[
-                "Open your antivirus' quarantine (Windows Security > Virus & threat protection > Protection history) and restore {exe} if it is listed.",
-                "In the launcher, press Verify and repair files (the check-mark button next to Play) to download any missing files.",
-                "Press Play again.",
-            ]),
+            ("lh.missing.title", "A game file is missing"),
+            ("lh.missing.message", "Windows couldn't find {exe} in the game's folder. An antivirus may have removed it, or the install is incomplete."),
+            vec![
+                ("lh.missing.step1", "Open your antivirus' quarantine (Windows Security > Virus & threat protection > Protection history) and restore {exe} if it is listed."),
+                ("lh.missing.step2", "In the launcher, press Verify and repair files (the check-mark button next to Play) to download any missing files."),
+                ("lh.missing.step3", "Press Play again."),
+            ],
         ),
         // ERROR_ACCESS_DENIED
         5 => (
             "access denied",
-            "Windows denied access to the game",
-            format!("Windows refused to start {exe_name} (access denied). This is usually an antivirus or Controlled folder access holding the file."),
-            s(&[
-                "Open Windows Security > Virus & threat protection > Protection history and allow {exe} if it was blocked.",
-                "If Controlled folder access is on (Ransomware protection), allow the game through it, or install games outside protected folders.",
-                "Make sure your antivirus isn't scanning a just-updated file: wait a minute and press Play again.",
-                "If it still fails, press Verify and repair files in the launcher.",
-            ]),
+            ("lh.denied.title", "Windows denied access to the game"),
+            ("lh.denied.message", "Windows refused to start {exe} (access denied). This is usually an antivirus or Controlled folder access holding the file."),
+            vec![
+                ("lh.denied.step1", "Open Windows Security > Virus & threat protection > Protection history and allow {exe} if it was blocked."),
+                ("lh.denied.step2", "If Controlled folder access is on (Ransomware protection), allow the game through it, or install games outside protected folders."),
+                ("lh.denied.step3", "Make sure your antivirus isn't scanning a just-updated file: wait a minute and press Play again."),
+                ("lh.denied.step4", "If it still fails, press Verify and repair files in the launcher."),
+            ],
         ),
         // ERROR_VIRUS_INFECTED, ERROR_VIRUS_DELETED
         225 | 226 => (
             "antivirus",
-            "Your antivirus blocked the game",
-            format!("Windows reported that an antivirus blocked {exe_name} as a threat. The game is safe; new games are often flagged before antivirus vendors have seen them."),
-            s(&[
-                "Open Windows Security > Virus & threat protection > Protection history (or your antivirus' quarantine).",
-                "Find the entry for {exe}, choose Actions > Allow (or Restore).",
-                "Optionally add the game's install folder as an exclusion so updates aren't flagged again.",
-                "In the launcher, press Verify and repair files in case the file was removed, then press Play.",
-            ]),
+            ("lh.antivirus.title", "Your antivirus blocked the game"),
+            ("lh.antivirus.message", "Windows reported that an antivirus blocked {exe} as a threat. The game is safe; new games are often flagged before antivirus vendors have seen them."),
+            vec![
+                ("lh.antivirus.step1", "Open Windows Security > Virus & threat protection > Protection history (or your antivirus' quarantine)."),
+                ("lh.antivirus.step2", "Find the entry for {exe}, choose Actions > Allow (or Restore)."),
+                ("lh.antivirus.step3", "Optionally add the game's install folder as an exclusion so updates aren't flagged again."),
+                ("lh.antivirus.step4", "In the launcher, press Verify and repair files in case the file was removed, then press Play."),
+            ],
         ),
         // ERROR_SYSTEM_INTEGRITY_POLICY_VIOLATION
         4551 => (
             "Smart App Control",
-            "Smart App Control blocked the game",
-            format!("Windows' Smart App Control refused to start {exe_name}. It blocks programs it doesn't recognise yet, even when they are safe."),
-            s(&[
-                "Open Windows Security > App & browser control > Smart App Control settings.",
-                "Smart App Control can only be switched to Off there (Windows can't switch it back on without resetting the PC); decide whether you want that.",
-                "The help page below explains the choice and other options.",
-            ]),
+            ("lh.sac.title", "Smart App Control blocked the game"),
+            ("lh.sac.message", "Windows' Smart App Control refused to start {exe}. It blocks programs it doesn't recognise yet, even when they are safe."),
+            vec![
+                ("lh.sac.step1", "Open Windows Security > App & browser control > Smart App Control settings."),
+                ("lh.sac.step2", "Smart App Control can only be switched to Off there (Windows can't switch it back on without resetting the PC); decide whether you want that."),
+                ("lh.sac.step3", "The help page below explains the choice and other options."),
+            ],
         ),
         // ERROR_ACCESS_DISABLED_BY_POLICY
         1260 => (
             "blocked by policy",
-            "A Windows policy blocked the game",
-            format!("A Windows policy on this PC (for example AppLocker or a school or work policy) blocked {exe_name}."),
-            s(&["Ask whoever manages this PC to allow the game, or play on a PC you manage."]),
+            ("lh.policy.title", "A Windows policy blocked the game"),
+            ("lh.policy.message", "A Windows policy on this PC (for example AppLocker or a school or work policy) blocked {exe}."),
+            vec![("lh.policy.step1", "Ask whoever manages this PC to allow the game, or play on a PC you manage.")],
         ),
         BOOTSTRAP_COULD_NOT_START => (
             "game could not start",
-            "Windows couldn't start the game",
-            "The game's starter couldn't start the game itself. This is usually an antivirus or Smart App Control blocking it.".to_string(),
-            s(&[
-                "Open Windows Security > Virus & threat protection > Protection history and allow the game if it is listed.",
-                "Check Windows Security > App & browser control > Smart App Control.",
-                "In the launcher, press Verify and repair files, then press Play.",
-            ]),
+            COULD_NOT_START,
+            ("lh.starter.message", "The game's starter couldn't start the game itself. This is usually an antivirus or Smart App Control blocking it."),
+            vec![
+                ("lh.starter.step1", "Open Windows Security > Virus & threat protection > Protection history and allow the game if it is listed."),
+                ("lh.starter.step2", "Check Windows Security > App & browser control > Smart App Control."),
+                VERIFY_THEN_PLAY,
+            ],
         ),
         _ => (
             "game could not start",
-            "Windows couldn't start the game",
-            format!("Windows refused to start {exe_name} (error {code})."),
-            s(&[
-                "Check your antivirus for a blocked or quarantined game file and allow it.",
-                "In the launcher, press Verify and repair files, then press Play.",
-            ]),
+            COULD_NOT_START,
+            ("lh.couldNotStart.message", "Windows refused to start {exe} (error {code})."),
+            vec![("lh.couldNotStart.step1", "Check your antivirus for a blocked or quarantined game file and allow it."), VERIFY_THEN_PLAY],
         ),
     };
+    // The English with the values in, and the key with the same values.
+    let fill = |(key, text): Line| -> (String, Msg) {
+        let mut m = Msg::new(key);
+        if text.contains("{exe}") {
+            m = m.var("exe", exe_name);
+        }
+        if text.contains("{code}") {
+            m = m.var("code", code);
+        }
+        (text.replace("{exe}", exe_name).replace("{code}", &code.to_string()), m)
+    };
+    let (title, title_msg) = fill(title);
+    let (message, message_msg) = fill(message);
+    let (steps, steps_msg) = steps.into_iter().map(fill).unzip();
     LaunchHelp {
         code,
         reason: format!("Windows blocked the game: {reason} (Windows error {code})"),
-        title: title.to_string(),
+        title,
         message,
         steps,
         help_url,
+        title_msg,
+        message_msg,
+        steps_msg,
     }
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -381,6 +402,21 @@ mod tests {
         assert!(launch_help(2, exe, None).steps.iter().any(|s| s.contains("Verify and repair files")));
         assert!(launch_help(225, exe, None).steps.iter().any(|s| s.contains(exe)));
         assert!(launch_help(1234, exe, None).message.contains("error 1234"));
+    }
+
+    /// Every text of every advice has a key whose English (ui/src/i18n/en.ts) says the same thing.
+    #[test]
+    fn advice_carries_keys_that_say_the_same_in_english() {
+        use crate::state::msg_test::assert_says;
+        for code in [2, 3, 193, 5, 225, 226, 4551, 1260, BOOTSTRAP_COULD_NOT_START, 1234] {
+            let h = launch_help(code, "GranitePit-Win64-Shipping.exe", None);
+            assert_says(&h.title_msg, &h.title);
+            assert_says(&h.message_msg, &h.message);
+            assert_eq!(h.steps.len(), h.steps_msg.len(), "code {code}");
+            for (m, s) in h.steps_msg.iter().zip(&h.steps) {
+                assert_says(m, s);
+            }
+        }
     }
 
     #[test]

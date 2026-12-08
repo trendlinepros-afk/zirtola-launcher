@@ -95,8 +95,13 @@ names stay English.
 - The website's own text inside the launcher (game titles, taglines, descriptions, release notes,
   error messages that come from the website) stays as the website sends it. When the website serves
   translated text it shows up without a launcher change.
-- Messages made by the launcher's Rust side (install errors, Windows launch advice, requirement
-  checks) are English for now; see "Later".
+- Messages made by the launcher's Rust side (requirement checks, Windows launch advice, the errors a
+  player can meet while installing, updating, verifying, uninstalling, signing in and starting a game)
+  follow the language: Rust sends a key with them (section 5). What stays English: the logs, the crash
+  report's one-line reason sent to the studio, the message boxes shown when the launcher window itself
+  can't open (startup.rs: no UI exists yet to translate them), technical detail inside a message
+  (Windows' and the network library's own error text, shown as a value), and internal errors a player
+  shouldn't meet ("Unknown game.", updater plumbing, the debug-only simulation texts).
 - Assistant answers come from the website in English.
 - Number and date formats follow the chosen language (1.204,60 g in German).
 
@@ -110,6 +115,20 @@ names stay English.
   English, and the plural forms its rules need.
 - `src-tauri/src/language.rs`: reads and writes the file (`get_language`, `set_language`) and
   builds the `-culture=` argument for `launch_game`.
+- Rust-side messages: Rust still writes the English text exactly as before (logs and Rust tests read
+  it) and adds a `Msg` next to it (`state.rs`): `{ key, vars }`, the key from `en.ts`, each value
+  plain text, `{ bytes }` (a size the UI formats in the language) or another `Msg`. They travel as
+  `CmdError.msg`, `job-finished`'s `msg`, `prereq-progress`'s `message_msg`, a requirement item's
+  `name_msg`, `description_msg`, `found_msg` (parts joined with " · "), `source_msg`, `advice_msg`,
+  and the launch advice's `title_msg`, `message_msg`, `steps_msg`. Keys: `rq.*` (prereqs.rs),
+  `lh.*` (ue_launch.rs), `err.*`, `job.allIntact`, `job.repaired`.
+- The UI shows them with `msgText(msg, english)` / `msgParts` (`ui/src/format.ts`, on `tKnown` in
+  `i18n/index.ts`): the translation when the key is known here and every placeholder has a value,
+  else the English that came with it, so a launcher whose Rust and UI disagree never shows a raw key.
+  `errorMessage()` (`api.ts`) does this for every error.
+- Rust tests check that each key's English in `en.ts` says exactly what Rust writes, that every key
+  named in the Rust sources is in `en.ts`, and that `en.ts` has no `rq.`/`lh.`/`err.` key nothing
+  sends. Changing a Rust message means changing its `en.ts` text (and the other languages) too.
 - First start screen: arrow keys, the D-pad and the stick move through the list; Enter or A
   confirms. The heading and button follow the highlighted language, so the screen reads in the
   language being picked.
@@ -126,6 +145,7 @@ names stay English.
 
 ## 7. Later
 
-- Translate the Rust-side messages (send a code plus values to the UI instead of English text).
+- The startup message boxes (startup.rs) could read the language file and carry their own short
+  translations; they show before any UI exists.
 - Ask the website for the catalogue and release notes in the chosen language.
 - The NSIS installer itself stays English; the launcher asks on its first start instead.

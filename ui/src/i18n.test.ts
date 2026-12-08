@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { DICTS, LOCALES, getLocale, intlLocale, normalizeLocale, setLocale, t, tIn, tn, type Locale } from "./i18n";
 import { en } from "./i18n/en";
+import { msgParts, msgText } from "./format";
 
 const EN = en as Record<string, string>;
 const keys = Object.keys(EN);
@@ -78,6 +79,37 @@ test("t, tIn, tn and switching", () => {
   setLocale("en");
   assert.equal(tIn("de" as Locale, "common.play"), DICTS.de["common.play"]);
   assert.equal(t("common.play"), "Play");
+});
+
+test("messages from the Rust side: a known key is translated, anything else shows the English sent with it", () => {
+  setLocale("de");
+  try {
+    // key present: the language's text, values filled in (sizes formatted here, in the language's format)
+    assert.equal(msgText({ key: "err.notInstalled" }, "This game is not installed."), DICTS.de["err.notInstalled"]);
+    const disk = msgText({ key: "err.diskFull", vars: { needed: { bytes: 12_345_000_000 }, free: { bytes: 2_500_000_000 } } }, "Not enough disk space: 12.3 GB needed, 2.5 GB free.");
+    assert.ok(disk.includes("12,3 GB") && disk.includes("2,5 GB"), disk);
+    // a message inside a message
+    const blocked = msgText(
+      { key: "err.launchBlocked", vars: { title: { key: "lh.sac.title" }, message: { key: "lh.sac.message", vars: { exe: "Game.exe" } } } },
+      "Smart App Control blocked the game Windows' Smart App Control refused to start Game.exe. …",
+    );
+    assert.ok(blocked.includes(DICTS.de["lh.sac.title"]) && blocked.includes("Game.exe"), blocked);
+    // unknown key (a newer launcher), a missing value, a malformed value, nothing at all: the English
+    assert.equal(msgText({ key: "err.fromTheFuture" }, "English"), "English");
+    assert.equal(msgText({ key: "err.deleteFailed", vars: { path: "C:\\x" } }, "English"), "English", "{error} has no value");
+    assert.equal(msgText({ key: "err.diskFull", vars: { needed: { bytes: "lots" } as never, free: { bytes: 1 } } }, "English"), "English");
+    assert.equal(msgText({ key: "err.launchBlocked", vars: { title: { key: "nope" }, message: "x" } }, "English"), "English");
+    assert.equal(msgText(null, "English"), "English");
+    assert.equal(msgText({ key: "toString" }, "English"), "English", "not a key: an Object property");
+    // the found line: every part known, or the English
+    assert.equal(msgParts([{ key: "rq.gpu.noDx", vars: { gpu: "HD 4000" } }, { key: "rq.gpu.driver", vars: { version: "1.2" } }], "English"), `${tIn("de", "rq.gpu.noDx").replace("{gpu}", "HD 4000")} · ${tIn("de", "rq.gpu.driver").replace("{version}", "1.2")}`);
+    assert.equal(msgParts([{ key: "rq.gpu.none" }, { key: "rq.gpu.newPart" }], "English"), "English");
+    assert.equal(msgParts([], "English"), "English");
+  } finally {
+    setLocale("en");
+  }
+  // English players see the same text as before
+  assert.equal(msgText({ key: "rq.disk.found", vars: { size: { bytes: 54_300_000_000 }, drive: "D:" } }, "54.3 GB free on D:"), "54.3 GB free on D:");
 });
 
 test("main.ts has no English left outside t()", () => {

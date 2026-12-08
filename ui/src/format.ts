@@ -1,4 +1,41 @@
-import { intlLocale, num, t, tn } from "./i18n";
+import { intlLocale, num, t, tKnown, tn } from "./i18n";
+
+/** A message from the Rust side (src-tauri/src/state.rs `Msg`): a key from en.ts and its values. A value is text
+ *  shown as it is, a size in bytes, or another message. */
+export interface Msg {
+  key: string;
+  vars?: Record<string, MsgVar>;
+}
+export type MsgVar = string | { bytes: number } | Msg;
+
+/** The message in the player's language, or `english` (the text Rust sent next to it) when there is no message,
+ *  the key is unknown here, or a value is missing or malformed. */
+export function msgText(m: Msg | null | undefined, english: string): string {
+  return (m && translate(m)) ?? english;
+}
+
+/** Several messages joined (the Requirements "found" line: "RTX 3070 · DirectX 12 … · driver …"); `english` unless
+ *  every part translates. */
+export function msgParts(ms: Msg[] | null | undefined, english: string, sep = " · "): string {
+  if (!Array.isArray(ms) || !ms.length) return english;
+  const parts = ms.map(translate);
+  return parts.every((p) => p !== null) ? parts.join(sep) : english;
+}
+
+function translate(m: unknown): string | null {
+  if (!m || typeof m !== "object" || typeof (m as Msg).key !== "string") return null;
+  const vars: Record<string, string> = {};
+  for (const [name, v] of Object.entries((m as Msg).vars ?? {})) {
+    if (typeof v === "string") vars[name] = v;
+    else if (v && typeof v === "object" && "bytes" in v && typeof v.bytes === "number") vars[name] = bytes(v.bytes);
+    else {
+      const inner = translate(v);
+      if (inner === null) return null;
+      vars[name] = inner;
+    }
+  }
+  return tKnown((m as Msg).key, vars);
+}
 
 export function bytes(n: number | null | undefined): string {
   if (n == null || !isFinite(n)) return "?";

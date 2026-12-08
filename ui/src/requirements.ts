@@ -1,6 +1,7 @@
 // Requirements screen logic, kept pure for tests (requirements.test.ts).
 // The checks themselves run in Rust (src-tauri/src/prereqs.rs).
 
+import { msgParts, msgText, type Msg } from "./format";
 import { num, t } from "./i18n";
 
 export interface PrereqItem {
@@ -17,6 +18,24 @@ export interface PrereqItem {
   advice?: string | null;
   advice_url?: string | null;
   manual_url?: string | null;
+  // The texts above for the player's language; the English stays the fallback (format.ts msgText).
+  name_msg?: Msg | null;
+  description_msg?: Msg | null;
+  /** The parts of `found`, joined with " · ". */
+  found_msg?: Msg[] | null;
+  source_msg?: Msg | null;
+  advice_msg?: Msg | null;
+}
+
+/** An item's texts in the player's language. */
+export function itemText(i: PrereqItem): { name: string; description: string; found: string; source: string | null; advice: string | null } {
+  return {
+    name: msgText(i.name_msg, i.name),
+    description: msgText(i.description_msg, i.description),
+    found: msgParts(i.found_msg, i.found),
+    source: i.source ? msgText(i.source_msg, i.source) : null,
+    advice: i.advice ? msgText(i.advice_msg, i.advice) : null,
+  };
 }
 
 /** Items that stop a game from launching. */
@@ -37,13 +56,14 @@ export function sizeLabel(bytes: number | null | undefined): string {
 
 /** "Microsoft Visual C++ Runtime: about 18 MB, included with the game" */
 export function installLine(i: PrereqItem): string {
-  const parts = [sizeLabel(i.size_bytes), i.source ?? ""].filter(Boolean);
-  return parts.length ? `${i.name}: ${parts.join(", ")}` : i.name;
+  const { name, source } = itemText(i);
+  const parts = [sizeLabel(i.size_bytes), source ?? ""].filter(Boolean);
+  return parts.length ? `${name}: ${parts.join(", ")}` : name;
 }
 
 /** Tooltip on a disabled Play button. */
 export function playBlockedReason(items: PrereqItem[] | null | undefined): string | null {
   const b = blocking(items);
   if (!b.length) return null;
-  return t("reqs.cantPlay", { items: b.map((i) => i.name).join("; ") });
+  return t("reqs.cantPlay", { items: b.map((i) => itemText(i).name).join("; ") });
 }

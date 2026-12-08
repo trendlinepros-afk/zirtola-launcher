@@ -2,7 +2,7 @@
 
 use crate::auth::{self, Tokens};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 use tokio::sync::{Mutex, RwLock};
@@ -113,12 +113,58 @@ pub struct AppState {
     pub hardware: std::sync::Mutex<Option<crate::hardware::HardwareReport>>,
 }
 
+/// Text for the player in their language (docs/localization.md): a key from `ui/src/i18n/en.ts` and the values
+/// for its `{placeholders}`. It travels next to the English text, which stays what the logs show and what the UI
+/// shows when it doesn't know the key (an older or newer UI).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Msg {
+    pub key: &'static str,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub vars: BTreeMap<&'static str, MsgVar>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(untagged)]
+pub enum MsgVar {
+    /// Shown as it is (a drive, a version, a path, a GPU name, Windows' own error text).
+    Text(String),
+    /// A size, formatted by the UI in the player's language.
+    Bytes { bytes: u64 },
+    /// Another message, translated too.
+    Msg(Msg),
+}
+
+impl Msg {
+    pub fn new(key: &'static str) -> Self {
+        Msg { key, vars: BTreeMap::new() }
+    }
+
+    pub fn var(mut self, name: &'static str, value: impl ToString) -> Self {
+        self.vars.insert(name, MsgVar::Text(value.to_string()));
+        self
+    }
+
+    pub fn bytes(mut self, name: &'static str, bytes: u64) -> Self {
+        self.vars.insert(name, MsgVar::Bytes { bytes });
+        self
+    }
+
+    pub fn msg(mut self, name: &'static str, m: Msg) -> Self {
+        self.vars.insert(name, MsgVar::Msg(m));
+        self
+    }
+}
+
 #[derive(Debug, Serialize)]
 pub struct CmdError {
     pub code: String,
+    /// English, for the log and as the UI's fallback.
     pub message: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub details: Option<serde_json::Value>,
+    /// The same message for the player's language.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub msg: Option<Msg>,
 }
 
 impl CmdError {
@@ -127,16 +173,31 @@ impl CmdError {
             code: code.into(),
             message: message.into(),
             details: None,
+            msg: None,
         }
+    }
+
+    /// With a key for the UI; `message` stays the English.
+    pub fn with_msg(mut self, msg: Msg) -> Self {
+        self.msg = Some(msg);
+        self
     }
 }
 
 impl From<anyhow::Error> for CmdError {
     fn from(e: anyhow::Error) -> Self {
         if let Some(api) = e.downcast_ref::<ApiError>() {
-            return CmdError::new(api.code(), api.to_string());
+            return CmdError { msg: api_msg(api), ..CmdError::new(api.code(), api.to_string()) };
         }
         CmdError::new("error", format!("{e:#}"))
+    }
+}
+
+/// The website's own error texts stay as the website sends them; only "can't reach it" is ours.
+fn api_msg(e: &ApiError) -> Option<Msg> {
+    match e {
+        ApiError::Network(inner) => Some(Msg::new("err.network").var("error", inner)),
+        _ => None,
     }
 }
 
@@ -148,6 +209,7 @@ impl From<ApiError> for CmdError {
         };
         CmdError {
             details,
+            msg: api_msg(&e),
             ..CmdError::new(e.code(), e.to_string())
         }
     }
@@ -160,6 +222,10 @@ impl From<std::io::Error> for CmdError {
 }
 
 pub type CmdResult<T> = Result<T, CmdError>;
+
+fn session_ended() -> CmdError {
+    CmdError::new("signed_out", "Your session ended. Please sign in again.").with_msg(Msg::new("err.sessionEnded"))
+}
 
 impl AppState {
     pub fn new(data_dir: PathBuf) -> anyhow::Result<Self> {
@@ -230,17 +296,14 @@ impl AppState {
         let cfg = self.config().await?;
         let mut guard = self.session.lock().await;
         let Some(sess) = guard.as_mut() else {
-            return Err(CmdError::new("signed_out", "Please sign in."));
+            return Err(CmdError::new("signed_out", "Please sign in.").with_msg(Msg::new("err.signIn")));
         };
         if !force_refresh && sess.tokens.expires_at > Instant::now() + Duration::from_secs(60) {
             return Ok(sess.tokens.access_token.clone());
         }
         let Some(rt) = sess.tokens.refresh_token.clone() else {
             *guard = None;
-            return Err(CmdError::new(
-                "signed_out",
-                "Your session ended. Please sign in again.",
-            ));
+            return Err(session_ended());
         };
         match auth::refresh(&self.api, &cfg, &rt).await {
             Ok(t) => {
@@ -255,10 +318,7 @@ impl AppState {
             Err(e) if e.status() == Some(400) || e.status() == Some(401) => {
                 *guard = None;
                 auth::clear_refresh_token(self.api.base());
-                Err(CmdError::new(
-                    "signed_out",
-                    "Your session ended. Please sign in again.",
-                ))
+                Err(session_ended())
             }
             Err(e) => Err(e.into()),
         }
@@ -356,5 +416,117 @@ impl AppState {
 
     pub fn job_running(&self, game_id: &str) -> Option<JobKind> {
         self.jobs.lock().unwrap().get(game_id).map(|j| j.kind)
+    }
+}
+
+/// For tests: a message's English from `ui/src/i18n/en.ts` with its values filled in, so a test can check that the
+/// key says what the English text sent next to it says (and that the key exists).
+#[cfg(test)]
+pub mod msg_test {
+    use super::{Msg, MsgVar};
+    use std::collections::HashMap;
+    use std::sync::OnceLock;
+
+    fn en() -> &'static HashMap<String, String> {
+        static EN: OnceLock<HashMap<String, String>> = OnceLock::new();
+        EN.get_or_init(|| {
+            let src = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../ui/src/i18n/en.ts")).expect("read en.ts");
+            src.lines()
+                .filter_map(|l| {
+                    let (k, v) = l.trim().strip_prefix('"')?.split_once("\": \"")?;
+                    let v = v.strip_suffix("\",")?;
+                    Some((k.to_string(), v.replace("\\\"", "\"").replace("\\\\", "\\")))
+                })
+                .collect()
+        })
+    }
+
+    pub fn has_key(key: &str) -> bool {
+        en().contains_key(key)
+    }
+
+    pub fn keys() -> impl Iterator<Item = &'static String> {
+        en().keys()
+    }
+
+    /// Sizes as the Rust side writes them ("12.3 GB"); the UI formats them in the player's language.
+    pub fn english(m: &Msg) -> String {
+        let template = en().get(m.key).unwrap_or_else(|| panic!("{} is not in en.ts", m.key));
+        let mut out = String::new();
+        let mut rest = template.as_str();
+        while let Some(open) = rest.find('{') {
+            out.push_str(&rest[..open]);
+            let close = rest[open..].find('}').map(|c| open + c).unwrap_or_else(|| panic!("{}: unclosed {{", m.key));
+            let name = &rest[open + 1..close];
+            let v = m.vars.get(name).unwrap_or_else(|| panic!("{}: no value for {{{name}}}", m.key));
+            out.push_str(&match v {
+                MsgVar::Text(s) => s.clone(),
+                MsgVar::Bytes { bytes } => format!("{:.1} GB", *bytes as f64 / 1e9),
+                MsgVar::Msg(inner) => english(inner),
+            });
+            rest = &rest[close + 1..];
+        }
+        out.push_str(rest);
+        for name in m.vars.keys() {
+            assert!(template.contains(&format!("{{{name}}}")), "{}: {{{name}}} is not in the English", m.key);
+        }
+        out
+    }
+
+    /// The key's English is exactly `text`.
+    #[track_caller]
+    pub fn assert_says(m: &Msg, text: &str) {
+        assert_eq!(english(m), text, "{}", m.key);
+    }
+}
+
+#[cfg(test)]
+mod msg_tests {
+    use super::*;
+    use crate::state::msg_test::assert_says;
+
+    #[test]
+    fn errors_carry_their_key_next_to_the_english() {
+        let e = CmdError::new("disk_full", "Not enough disk space: 12.3 GB needed, 2.5 GB free.")
+            .with_msg(Msg::new("err.diskFull").bytes("needed", 12_345_000_000).bytes("free", 2_500_000_000));
+        assert_says(e.msg.as_ref().unwrap(), &e.message);
+        let v = serde_json::to_value(&e).unwrap();
+        assert_eq!(v["message"], "Not enough disk space: 12.3 GB needed, 2.5 GB free.");
+        assert_eq!(v["msg"], serde_json::json!({ "key": "err.diskFull", "vars": { "needed": { "bytes": 12_345_000_000u64 }, "free": { "bytes": 2_500_000_000u64 } } }));
+        // nested messages and plain text values
+        let m = Msg::new("err.launchBlocked").msg("title", Msg::new("lh.sac.title")).msg("message", Msg::new("lh.sac.message").var("exe", "G.exe"));
+        assert_eq!(serde_json::to_value(&m).unwrap()["vars"]["message"], serde_json::json!({ "key": "lh.sac.message", "vars": { "exe": "G.exe" } }));
+        // no key: no "msg" in the JSON (the UI shows the message), and a key without values has no "vars"
+        assert!(serde_json::to_value(CmdError::new("x", "y")).unwrap().get("msg").is_none());
+        assert!(serde_json::to_value(Msg::new("err.signIn")).unwrap().get("vars").is_none());
+        assert_says(session_ended().msg.as_ref().unwrap(), &session_ended().message);
+    }
+
+    /// Every key the Rust side names (a string literal `"rq.…"`, `"lh.…"`, `"err.…"`, `"job.…"`) is in en.ts, so a
+    /// typo shows up here rather than as English on a translated screen.
+    #[test]
+    fn every_key_in_the_rust_sources_is_in_en_ts() {
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/src");
+        let mut seen = std::collections::BTreeSet::new();
+        for f in std::fs::read_dir(dir).unwrap() {
+            let path = f.unwrap().path();
+            if path.extension().is_none_or(|e| e != "rs") {
+                continue;
+            }
+            let src = std::fs::read_to_string(&path).unwrap();
+            for prefix in ["rq.", "lh.", "err.", "job."] {
+                for (at, _) in src.match_indices(&format!("\"{prefix}")) {
+                    let lit = src[at + 1..].split('"').next().unwrap_or_default();
+                    if lit.len() > prefix.len() && lit.chars().all(|c| c.is_ascii_alphanumeric() || c == '.') {
+                        assert!(crate::state::msg_test::has_key(lit), "{} names {lit}, which en.ts doesn't have", path.display());
+                        seen.insert(lit.to_string());
+                    }
+                }
+            }
+        }
+        assert!(seen.len() >= 100, "found only {} keys", seen.len());
+        // and no Rust-side key in en.ts that nothing sends any more ("job." is shared with the UI's own keys)
+        let unused: Vec<_> = crate::state::msg_test::keys().filter(|k| ["rq.", "lh.", "err."].iter().any(|p| k.starts_with(p)) && !seen.contains(*k)).collect();
+        assert!(unused.is_empty(), "en.ts keys no Rust code sends: {unused:?}");
     }
 }

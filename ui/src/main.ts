@@ -1113,7 +1113,8 @@ function pillFor(channel: string | undefined) {
 async function whatsNew(lg: LibraryGame, opts: { afterUpdate?: boolean } = {}) {
   let entries: Awaited<ReturnType<typeof api.changelog>>["entries"] = [];
   try {
-    entries = (await api.changelog(lg.game.id)).entries;
+    // (the newest five only: the full history made the window very long, owner 2026-12-02)
+    entries = (await api.changelog(lg.game.id)).entries.slice(0, 5);
   } catch (e) {
     toast(errorMessage(e), "error");
     return;
@@ -1208,7 +1209,7 @@ async function gameUpdatePrompt(lg: LibraryGame, opts: { force?: boolean; requir
   if (document.querySelector(`[data-id="game-update-${lg.game.id}"]`)) return;
   let entries: NoteEntry[] = [];
   try {
-    entries = entriesBetween((await api.changelog(lg.game.id)).entries, inst.version, inst.latest_version);
+    entries = entriesBetween((await api.changelog(lg.game.id)).entries, inst.version, inst.latest_version).slice(0, 5);
   } catch {
     /* the window still offers the update */
   }

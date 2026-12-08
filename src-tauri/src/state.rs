@@ -45,8 +45,13 @@ pub fn api_base() -> String {
 pub struct Settings {
     /// Default parent folder for new installs.
     pub library_dir: PathBuf,
-    /// Concurrent chunk downloads.
+    /// Concurrent chunk downloads (1 to 32). A build is ~1,900 small chunks (median ~70 KiB), so speed comes from
+    /// many at once: 32 by default (8 before settings version 2).
     pub parallel_downloads: usize,
+    /// The settings file's format, for one-time changes when the launcher updates (`Settings::migrate`). Missing in
+    /// files written before it existed: 0. (Its own default, not the container's, so an old file reads as 0.)
+    #[serde(default)]
+    pub settings_version: u32,
     /// Install launcher updates found at start-up (a required update, below the
     /// website's min_launcher_version, installs regardless).
     pub auto_update_launcher: bool,
@@ -60,12 +65,34 @@ pub struct Settings {
     pub assistant_share: bool,
 }
 
+/// Concurrent chunk downloads for a new install of the launcher (and for anyone still on the old default 8).
+pub const DEFAULT_PARALLEL_DOWNLOADS: usize = 32;
+/// 2: parallel downloads default 8 -> 32 (launcher 0.2.17).
+pub const SETTINGS_VERSION: u32 = 2;
+
+impl Settings {
+    /// One-time changes for settings written by an older launcher. True when something changed (save it).
+    /// Version 2: the old default of 8 parallel downloads becomes 32; any other number was the player's choice and
+    /// stays. (A player who had picked exactly 8 can't be told apart from the default; they get 32 once.)
+    pub fn migrate(&mut self) -> bool {
+        if self.settings_version >= SETTINGS_VERSION {
+            return false;
+        }
+        if self.settings_version < 2 && self.parallel_downloads == 8 {
+            self.parallel_downloads = DEFAULT_PARALLEL_DOWNLOADS;
+        }
+        self.settings_version = SETTINGS_VERSION;
+        true
+    }
+}
+
 impl Default for Settings {
     fn default() -> Self {
         let drive = std::env::var("SystemDrive").unwrap_or_else(|_| "C:".into());
         Settings {
             library_dir: PathBuf::from(format!("{drive}\\Zirtola Games")),
-            parallel_downloads: 8,
+            parallel_downloads: DEFAULT_PARALLEL_DOWNLOADS,
+            settings_version: SETTINGS_VERSION,
             // Updates are offered with their changelog (Update now / Later)
             // unless the player turns these on. Required updates can't wait.
             auto_update_launcher: false,
@@ -237,10 +264,13 @@ impl AppState {
             .read_timeout(Duration::from_secs(30))
             .pool_max_idle_per_host(32)
             .build()?;
-        let settings: Settings = std::fs::read(data_dir.join("settings.json"))
+        let mut settings: Settings = std::fs::read(data_dir.join("settings.json"))
             .ok()
             .and_then(|b| serde_json::from_slice(&b).ok())
             .unwrap_or_default();
+        if settings.migrate() && data_dir.join("settings.json").is_file() {
+            let _ = std::fs::write(data_dir.join("settings.json"), serde_json::to_vec_pretty(&settings).unwrap_or_default());
+        }
         Ok(AppState {
             api,
             dl_http,
@@ -421,6 +451,52 @@ impl AppState {
 
 /// For tests: a message's English from `ui/src/i18n/en.ts` with its values filled in, so a test can check that the
 /// key says what the English text sent next to it says (and that the key exists).
+#[cfg(test)]
+mod settings_migration_tests {
+    use super::*;
+
+    fn read(json: &str) -> Settings {
+        serde_json::from_str(json).unwrap()
+    }
+
+    #[test]
+    fn old_default_of_eight_moves_to_thirty_two_once() {
+        let mut s = read(r#"{"parallel_downloads": 8, "auto_update_games": true}"#);
+        assert_eq!(s.settings_version, 0);
+        assert!(s.migrate());
+        assert_eq!(s.parallel_downloads, 32);
+        assert_eq!(s.settings_version, SETTINGS_VERSION);
+        assert!(s.auto_update_games, "other settings are kept");
+        // once only: a player who sets 8 again after the move keeps it
+        s.parallel_downloads = 8;
+        assert!(!s.migrate());
+        assert_eq!(s.parallel_downloads, 8);
+    }
+
+    #[test]
+    fn a_chosen_number_stays() {
+        for n in [1usize, 4, 12, 16] {
+            let mut s = read(&format!(r#"{{"parallel_downloads": {n}}}"#));
+            assert!(s.migrate());
+            assert_eq!(s.parallel_downloads, n);
+        }
+    }
+
+    #[test]
+    fn new_and_current_settings_need_nothing() {
+        let mut d = Settings::default();
+        assert_eq!(d.parallel_downloads, 32);
+        assert!(!d.migrate());
+        let mut cur = read(r#"{"parallel_downloads": 8, "settings_version": 2}"#);
+        assert!(!cur.migrate());
+        assert_eq!(cur.parallel_downloads, 8);
+        // a file with no parallel_downloads at all takes the new default
+        let mut empty = read("{}");
+        empty.migrate();
+        assert_eq!(empty.parallel_downloads, 32);
+    }
+}
+
 #[cfg(test)]
 pub mod msg_test {
     use super::{Msg, MsgVar};

@@ -140,6 +140,8 @@ export interface AppInfo {
 export interface Settings {
   library_dir: string;
   parallel_downloads: number;
+  /** The settings file's format (Rust's Settings::migrate); sent back as it came. */
+  settings_version?: number;
   auto_update_launcher: boolean;
   auto_update_games: boolean;
   share_hardware_info: boolean;

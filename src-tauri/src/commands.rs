@@ -914,6 +914,8 @@ pub async fn set_settings(
     }
     let mut s = settings;
     s.parallel_downloads = s.parallel_downloads.clamp(1, 32);
+    // (settings saved from the UI are current: never migrated again, whatever the UI sent)
+    s.settings_version = crate::state::SETTINGS_VERSION;
     let turned_on = s.share_hardware_info && !state.settings.lock().await.share_hardware_info;
     *state.settings.lock().await = s;
     state.save_settings().await?;

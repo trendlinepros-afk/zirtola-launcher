@@ -1461,7 +1461,7 @@ function settingsView() {
       toast(errorMessage(e), "error");
     }
   };
-  const par = h("input", { type: "range", min: "1", max: "16", step: "1", value: String(s.parallel_downloads), "data-id": "parallel" }) as HTMLInputElement;
+  const par = h("input", { type: "range", min: "1", max: "32", step: "1", value: String(s.parallel_downloads), "data-id": "parallel" }) as HTMLInputElement;
   const parVal = h("strong", {}, String(s.parallel_downloads));
   par.addEventListener("input", () => (parVal.textContent = par.value));
   par.addEventListener("change", () => save({ parallel_downloads: +par.value }));

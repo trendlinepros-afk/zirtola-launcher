@@ -58,10 +58,13 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
-            let dir = app.path().app_data_dir().map_err(|e| {
-                startup::failed("finding its data folder", &e);
-                e
-            })?;
+            let dir = match startup::dev_data_root() {
+                Some(root) => root.join("data"),
+                None => app.path().app_data_dir().map_err(|e| {
+                    startup::failed("finding its data folder", &e);
+                    e
+                })?,
+            };
             startup::note(format!("setup: data folder {}", dir.display()));
             let st = state::AppState::new(dir).map_err(|e| {
                 startup::failed("opening its data folder", &format!("{e:#}"));

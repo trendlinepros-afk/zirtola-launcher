@@ -11,6 +11,22 @@ use std::sync::atomic::{AtomicBool, Ordering};
 static UI_ALIVE: AtomicBool = AtomicBool::new(false);
 const MAX_LOG: u64 = 200 * 1024;
 
+/// Debug builds only: `ZIRTOLA_DEV_DATA_DIR=<folder>` puts the launcher's data (`<folder>\data`, normally
+/// %APPDATA%\com.zirtola.launcher) and its WebView2 profiles (`<folder>\local`, normally
+/// %LOCALAPPDATA%\com.zirtola.launcher) in a test folder, so a dev or test run never reads or writes the real profile
+/// (Tauri takes those folders from Windows' known-folder API, which the APPDATA/LOCALAPPDATA variables don't move).
+/// Release builds ignore the variable: this is compiled out of them.
+pub fn dev_data_root() -> Option<PathBuf> {
+    #[cfg(debug_assertions)]
+    {
+        std::env::var_os("ZIRTOLA_DEV_DATA_DIR").filter(|v| !v.is_empty()).map(PathBuf::from)
+    }
+    #[cfg(not(debug_assertions))]
+    {
+        None
+    }
+}
+
 pub fn log_path() -> PathBuf {
     let base = std::env::var_os("LOCALAPPDATA")
         .map(PathBuf::from)
@@ -260,7 +276,10 @@ fn create_window_tries(app: &tauri::App, fixed: bool) -> Result<(), String> {
         .find(|w| w.label == "main")
         .cloned()
         .ok_or_else(|| "no main window in the config".to_string())?;
-    let base = app.path().app_local_data_dir().map_err(|e| e.to_string())?;
+    let base = match dev_data_root() {
+        Some(root) => root.join("local"),
+        None => app.path().app_local_data_dir().map_err(|e| e.to_string())?,
+    };
     // (the fixed runtime keeps its own profile folders and its own record of the one that worked)
     let (sfx, marker) = if fixed {
         ("-fixed", base.join("webview_profile_fixed.txt"))
@@ -299,8 +318,10 @@ fn create_window_tries(app: &tauri::App, fixed: bool) -> Result<(), String> {
     for (i, (folder, args)) in tries.iter().enumerate() {
         let mut b = tauri::WebviewWindowBuilder::from_config(app, &cfg).map_err(|e| e.to_string())?;
         let test_fail = std::env::var("ZIRTOLA_TEST_WEBVIEW_FAIL").ok();
-        if folder.is_some() && test_fail.as_deref() != Some("all") {
-            b = b.data_directory(base.join(folder.as_deref().unwrap_or_default()));
+        // (with a dev data folder the default profile is named too, so it lands there and not in the real profile)
+        let profile = folder.clone().or_else(|| dev_data_root().map(|_| "EBWebView".to_string()));
+        if profile.is_some() && test_fail.as_deref() != Some("all") {
+            b = b.data_directory(base.join(profile.as_deref().unwrap_or_default()));
         } else if test_fail.is_some() {
             // (test only: a profile folder under a file can't be made, so the first try fails like the real fault)
             let block = base.join("webview_test_block");

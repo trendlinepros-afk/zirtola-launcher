@@ -1,6 +1,8 @@
 // The player assistant's UI logic (no DOM): types, what each server answer means to the player, and the light
 // markdown the answers use, turned into blocks the panel draws as text nodes (never HTML). See src-tauri/src/assistant.rs.
 
+import { intlLocale, t, tn } from "./i18n";
+
 export interface AssistantStatus {
   available: boolean;
   licensed: boolean;
@@ -41,11 +43,10 @@ export type AssistantEvent =
   | { chat_id: string; kind: "done"; outcome?: string | null; remaining?: number }
   | { chat_id: string; kind: "error"; code: string; message: string; store_url?: string | null; note?: string | null; partial?: boolean };
 
-export const UNAVAILABLE = "The assistant is unavailable right now.";
-export const NOT_LICENSED = "The assistant comes with Dirt Digger.";
+export const UNAVAILABLE = () => t("as.unavailable");
+export const NOT_LICENSED = () => t("as.notLicensed");
 /** The banner when the studio turned the assistant off for this account (403 assistant_disabled, with the admin's note). */
-export const DISABLED = "Your access to the assistant has been disabled";
-export const SHARE_LINE = "Uses your stats and controls";
+export const DISABLED = () => t("as.disabled");
 
 /**
  * What the panel shows for a failure: unavailable covers a missing or revoked key, the switch, and no connection;
@@ -65,20 +66,20 @@ export function disabledNote(details: unknown): string | null {
 export function noticeFor(code: string | null | undefined, message: string | null | undefined, storeUrl?: string | null, details?: unknown): Notice {
   switch (code) {
     case "assistant_disabled":
-      return { kind: "disabled", text: DISABLED, note: disabledNote(details) };
+      return { kind: "disabled", text: DISABLED(), note: disabledNote(details) };
     case "not_licensed":
-      return { kind: "unlicensed", text: NOT_LICENSED, storeUrl: storeUrl || undefined };
+      return { kind: "unlicensed", text: NOT_LICENSED(), storeUrl: storeUrl || undefined };
     case "daily_limit":
-      return { kind: "limit", text: message || "You've used today's questions. They come back tomorrow." };
+      return { kind: "limit", text: message || t("as.limit") };
     case "slow_down":
     case "bad_request":
     case "too_long":
-      return { kind: "error", text: message || "Try that again." };
+      return { kind: "error", text: message || t("as.again") };
     case "not_signed_in":
-      return { kind: "error", text: "Sign in to use the assistant." };
+      return { kind: "error", text: t("as.signIn") };
     default:
       // assistant_unavailable, network errors, 5xx, anything unexpected
-      return { kind: "unavailable", text: UNAVAILABLE };
+      return { kind: "unavailable", text: UNAVAILABLE() };
   }
 }
 
@@ -90,21 +91,21 @@ export function noticeFor(code: string | null | undefined, message: string | nul
 export function noticeFromStatusError(e: unknown): Notice {
   const err = (e && typeof e === "object" ? e : {}) as { code?: string; message?: string; details?: unknown };
   if (err.code === "assistant_disabled") return noticeFor(err.code, err.message, null, err.details);
-  return { kind: "unavailable", text: UNAVAILABLE };
+  return { kind: "unavailable", text: UNAVAILABLE() };
 }
 
 /** The panel's state before the first question, from GET /v1/assistant (null: couldn't reach it). */
 export function noticeFromStatus(s: AssistantStatus | null): Notice | null {
-  if (!s || !s.available) return { kind: "unavailable", text: UNAVAILABLE };
-  if (!s.licensed) return { kind: "unlicensed", text: NOT_LICENSED, storeUrl: s.store_url };
-  if (s.remaining <= 0) return { kind: "limit", text: `You've used today's ${s.limit} questions. They come back tomorrow.` };
+  if (!s || !s.available) return { kind: "unavailable", text: UNAVAILABLE() };
+  if (!s.licensed) return { kind: "unlicensed", text: NOT_LICENSED(), storeUrl: s.store_url };
+  if (s.remaining <= 0) return { kind: "limit", text: tn("as.limitN", s.limit) };
   return null;
 }
 
 export function remainingLabel(remaining: number | null, limit: number | null): string {
   if (remaining === null || limit === null) return "";
-  if (remaining <= 0) return "No questions left today";
-  return `${remaining} of ${limit} questions left today`;
+  if (remaining <= 0) return t("as.noneLeft");
+  return tn("as.left", remaining, { limit });
 }
 
 // ---------------------------------------------------------------- the answers' light markdown
@@ -161,9 +162,9 @@ export function whenLabel(iso: string, now = new Date()): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return "";
   const day = (x: Date) => `${x.getFullYear()}-${x.getMonth()}-${x.getDate()}`;
-  if (day(d) === day(now)) return `Today ${d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}`;
+  if (day(d) === day(now)) return t("as.today", { time: d.toLocaleTimeString(intlLocale(), { hour: "2-digit", minute: "2-digit" }) });
   const y = new Date(now);
   y.setDate(y.getDate() - 1);
-  if (day(d) === day(y)) return "Yesterday";
-  return d.toLocaleDateString(undefined, { month: "short", day: "numeric", ...(d.getFullYear() !== now.getFullYear() ? { year: "numeric" } : {}) });
+  if (day(d) === day(y)) return t("as.yesterday");
+  return d.toLocaleDateString(intlLocale(), { month: "short", day: "numeric", ...(d.getFullYear() !== now.getFullYear() ? { year: "numeric" } : {}) });
 }

@@ -1,6 +1,8 @@
 // Friends and multiplayer invites: the shapes the website answers (docs/SOCIAL_API.md there) and the small rules the
 // Friends view and the invite toasts use. No DOM here, so it can be tested on its own (friends.test.ts).
 
+import { t } from "./i18n";
+
 export type PresenceStatus = "in_session" | "in_game" | "online" | "offline";
 
 /** Games with multiplayer (friends can be invited to play them). */
@@ -58,21 +60,21 @@ export interface Inbox {
   key: string;
 }
 
-export const STATUS_LABEL: Record<PresenceStatus, string> = {
-  in_session: "Playing together",
-  in_game: "In game",
-  online: "Online",
-  offline: "Offline",
-};
+const STATUS_KEY = { in_session: "fr.statusSession", in_game: "fr.statusInGame", online: "fr.statusOnline", offline: "fr.statusOffline" } as const;
+
+/** "Online", "In game"... in the current language. */
+export function statusLabel(s: PresenceStatus): string {
+  return t(STATUS_KEY[s]);
+}
 
 /** "In game: Dirt Digger" when we know the game's title. */
 export function statusText(f: Friend, titleOf: (id: string) => string | undefined): string {
   const s = f.presence.status;
   if ((s === "in_game" || s === "in_session") && f.presence.game_id) {
-    const t = titleOf(f.presence.game_id);
-    if (t) return `${STATUS_LABEL[s]}: ${t}`;
+    const title = titleOf(f.presence.game_id);
+    if (title) return t("fr.statusWithGame", { status: statusLabel(s), title });
   }
-  return STATUS_LABEL[s];
+  return statusLabel(s);
 }
 
 /** New incoming invites since the last poll (by id), so each one gets one toast, not one per poll. */
@@ -83,7 +85,7 @@ export function newIncoming(prev: Set<string>, box: Inbox): GameInvite[] {
 /** The line under an invite: who hosts and why. */
 export function hostLine(i: GameInvite): string {
   const other = i.direction === "incoming" ? i.from.display_name : i.to.display_name;
-  return i.you_host ? `You host (your PC is the stronger one)` : `${other} hosts`;
+  return i.you_host ? t("fr.youHost") : t("fr.theyHost", { name: other });
 }
 
 /** Badge on the Friends nav item: invites waiting for an answer plus friend requests. */

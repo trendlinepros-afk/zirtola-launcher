@@ -565,6 +565,10 @@ pub async fn launch_game(
     let play_session_id = crate::playtime::new_session_id();
     let mut env: Vec<(&str, &str)> = vec![("ZIRTOLA_PLAY_SESSION_ID", play_session_id.as_str())];
     let mut args: Vec<String> = Vec::new();
+    // The player's language (docs/localization.md): the game follows it unless they change it in the game.
+    if let Some(c) = crate::language::culture_arg() {
+        args.push(c);
+    }
     if let Some(j) = &join {
         args.push(format!("-join={}", j.invite_id));
         if let Some(t) = j.ticket.as_deref() {

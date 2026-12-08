@@ -5,9 +5,10 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import {
-  SHARE_LINE, blocks, noticeFor, noticeFromStatus, noticeFromStatusError, remainingLabel, whenLabel,
+  blocks, noticeFor, noticeFromStatus, noticeFromStatusError, remainingLabel, whenLabel,
   type AssistantEvent, type AssistantStatus, type Block, type Chat, type ChatMessage, type ChatSummary, type Inline, type Notice,
 } from "./assistant";
+import { t, type Key } from "./i18n";
 
 export interface AssistantDeps {
   openUrl: (url: string, what: string) => void;
@@ -18,7 +19,7 @@ export interface AssistantDeps {
   game: () => { id: string; saveLocation: string | null };
 }
 
-const SUGGESTIONS = ["How do I get more gold out of my wash plant?", "How do I start Rags to Riches?", "What are the excavator's controls on a controller?"];
+const SUGGESTIONS: Key[] = ["as.suggest1", "as.suggest2", "as.suggest3"];
 
 function el(tag: string, attrs: Record<string, unknown> = {}, ...children: (Node | string | null | false | undefined)[]): HTMLElement {
   const e = document.createElement(tag);
@@ -59,7 +60,7 @@ export function createAssistantPanel(deps: AssistantDeps) {
 
   // ---------------------------------------------------------------- the persistent DOM
   const listEl = el("div", { class: "as-list", "data-id": "as-list" });
-  const search = el("input", { class: "as-search", type: "search", placeholder: "Search chats", "data-id": "as-search", spellcheck: "false" }) as HTMLInputElement;
+  const search = el("input", { class: "as-search", type: "search", "data-id": "as-search", spellcheck: "false" }) as HTMLInputElement;
   let searchTimer: number | undefined;
   search.addEventListener("input", () => {
     clearTimeout(searchTimer);
@@ -68,11 +69,12 @@ export function createAssistantPanel(deps: AssistantDeps) {
       void loadChats();
     }, 200);
   });
-  const clearBtn = el("button", { class: "as-clear link-btn", type: "button", "data-id": "as-clear", onclick: () => void clearAll() }, "Clear all chats");
+  const clearBtn = el("button", { class: "as-clear link-btn", type: "button", "data-id": "as-clear", onclick: () => void clearAll() });
+  const newBtn = el("button", { class: "btn primary as-new", type: "button", "data-id": "as-new", onclick: () => newChat() });
   const side = el(
     "aside",
     { class: "as-side" },
-    el("button", { class: "btn primary as-new", type: "button", "data-id": "as-new", onclick: () => newChat() }, "New chat"),
+    newBtn,
     search,
     listEl,
     clearBtn,
@@ -81,27 +83,27 @@ export function createAssistantPanel(deps: AssistantDeps) {
   const remainingEl = el("span", { class: "as-remaining", "data-id": "as-remaining" });
   const noticeEl = el("div", { class: "as-notice", hidden: true });
   const thread = el("div", { class: "as-thread", "data-id": "as-thread" });
-  const input = el("textarea", { class: "as-input", rows: "2", maxlength: "1500", placeholder: "Ask about Dirt Digger: machines, controls, wash plants, Rags to Riches…", "data-id": "as-input", "data-nav": "" }) as HTMLTextAreaElement;
+  const input = el("textarea", { class: "as-input", rows: "2", maxlength: "1500", "data-id": "as-input", "data-nav": "" }) as HTMLTextAreaElement;
   input.addEventListener("keydown", (e) => {
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
       void send();
     }
   });
-  const sendBtn = el("button", { class: "btn primary as-send", type: "button", "data-id": "as-send", onclick: () => void send() }, "Send") as HTMLButtonElement;
+  const sendBtn = el("button", { class: "btn primary as-send", type: "button", "data-id": "as-send", onclick: () => void send() }) as HTMLButtonElement;
   const shareBox = el("input", { type: "checkbox", "data-id": "as-share" }) as HTMLInputElement;
   shareBox.addEventListener("change", () => void deps.setShare(shareBox.checked));
   const shareLine = el(
     "label",
-    { class: "as-share", title: "Your hours, gold, achievements and level from zirtola.com, and from this PC your Controls.json changes, the installed version and whether the last session crashed. Never your email, payments or keys." },
+    { class: "as-share" },
     shareBox,
-    el("span", {}, SHARE_LINE),
-    el("small", {}, "hours, gold, achievements, your bindings, version, last crash"),
+    el("span", { class: "as-share-line" }),
+    el("small", { class: "as-share-small" }),
   );
   const main = el(
     "section",
     { class: "as-main" },
-    el("header", { class: "as-head" }, el("div", {}, el("h1", {}, "Assistant"), el("p", { class: "muted small" }, "Answers about Dirt Digger from the game's guides, catalog, controls and release notes.")), remainingEl),
+    el("header", { class: "as-head" }, el("div", {}, el("h1", { class: "as-title" }), el("p", { class: "muted small as-subtitle" })), remainingEl),
     noticeEl,
     thread,
     el("div", { class: "as-compose" }, input, sendBtn),
@@ -124,10 +126,10 @@ export function createAssistantPanel(deps: AssistantDeps) {
                 el("strong", {}, c.title),
                 el("small", {}, whenLabel(c.updated_at)),
               ),
-              el("button", { class: "icon-btn as-item-del", type: "button", title: "Delete this chat", "aria-label": `Delete ${c.title}`, "data-id": `as-del-${c.id}`, onclick: () => void deleteChat(c.id) }, "×"),
+              el("button", { class: "icon-btn as-item-del", type: "button", title: t("as.deleteChat"), "aria-label": t("as.deleteNamed", { title: c.title }), "data-id": `as-del-${c.id}`, onclick: () => void deleteChat(c.id) }, "×"),
             ),
           )
-        : [el("p", { class: "muted small as-empty-list" }, S.query ? "No chats match." : "Your chats are kept on this PC.")]),
+        : [el("p", { class: "muted small as-empty-list" }, S.query ? t("as.noMatch") : t("as.keptHere"))]),
     );
     clearBtn.toggleAttribute("hidden", S.chats.length === 0 || !!S.query);
   }
@@ -149,9 +151,9 @@ export function createAssistantPanel(deps: AssistantDeps) {
         el(
           "div",
           { class: "as-welcome" },
-          el("h2", {}, "Ask anything about Dirt Digger"),
-          el("p", { class: "muted" }, "How a machine works, where a control is, why the plant loses gold, what changed in an update. If it doesn't know, it says so."),
-          el("div", { class: "as-suggest" }, ...SUGGESTIONS.map((q, i) => el("button", { class: "btn as-chip", type: "button", "data-id": `as-suggest-${i}`, onclick: () => { input.value = q; void send(); } }, q))),
+          el("h2", {}, t("as.welcome")),
+          el("p", { class: "muted" }, t("as.welcomeBody")),
+          el("div", { class: "as-suggest" }, ...SUGGESTIONS.map((k, i) => el("button", { class: "btn as-chip", type: "button", "data-id": `as-suggest-${i}`, onclick: () => { input.value = t(k); void send(); } }, t(k)))),
         ),
       );
     } else {
@@ -173,7 +175,7 @@ export function createAssistantPanel(deps: AssistantDeps) {
           "div",
           { class: "as-disabled", "data-id": "as-disabled" },
           el("strong", { class: "as-disabled-title" }, n.text),
-          n.note ? el("p", { class: "as-disabled-note", "data-id": "as-disabled-note" }, el("span", {}, "Reason: "), n.note) : null,
+          n.note ? el("p", { class: "as-disabled-note", "data-id": "as-disabled-note" }, el("span", {}, `${t("as.reason")} `), n.note) : null,
         ),
       );
       return;
@@ -181,9 +183,9 @@ export function createAssistantPanel(deps: AssistantDeps) {
     noticeEl.removeAttribute("role");
     const action =
       n.kind === "unlicensed" && n.storeUrl
-        ? el("button", { class: "btn primary", type: "button", "data-id": "as-store", onclick: () => deps.openUrl(n.storeUrl!, "store") }, "Get Dirt Digger")
+        ? el("button", { class: "btn primary", type: "button", "data-id": "as-store", onclick: () => deps.openUrl(n.storeUrl!, "store") }, t("as.getGame"))
         : n.kind === "unavailable"
-          ? el("button", { class: "btn", type: "button", "data-id": "as-retry", onclick: () => void loadStatus().then(draw) }, "Try again")
+          ? el("button", { class: "btn", type: "button", "data-id": "as-retry", onclick: () => void loadStatus().then(draw) }, t("common.tryAgain"))
           : null;
     noticeEl.replaceChildren(el("span", {}, n.text), ...(action ? [action] : []));
   }
@@ -197,7 +199,22 @@ export function createAssistantPanel(deps: AssistantDeps) {
     shareBox.checked = deps.share();
   }
 
+  // The fixed labels, again on every draw so a language change shows at once.
+  function drawLabels() {
+    search.placeholder = t("as.search");
+    clearBtn.textContent = t("as.clearAll");
+    newBtn.textContent = t("as.newChat");
+    input.placeholder = t("as.placeholder");
+    sendBtn.textContent = t("as.send");
+    shareLine.title = t("as.shareTip");
+    shareLine.querySelector(".as-share-line")!.textContent = t("as.shareLine");
+    shareLine.querySelector(".as-share-small")!.textContent = t("as.shareSmall");
+    main.querySelector(".as-title")!.textContent = t("as.title");
+    main.querySelector(".as-subtitle")!.textContent = t("as.subtitle");
+  }
+
   function draw() {
+    drawLabels();
     drawList();
     drawThread();
     drawNotice();
@@ -257,7 +274,7 @@ export function createAssistantPanel(deps: AssistantDeps) {
   }
 
   async function clearAll() {
-    if (!window.confirm("Delete every assistant chat on this PC for this account?")) return;
+    if (!window.confirm(t("as.confirmClear"))) return;
     await invoke("assistant_clear").catch(() => {});
     S.chat = null;
     await loadChats();
@@ -325,6 +342,8 @@ export function createAssistantPanel(deps: AssistantDeps) {
 
   return {
     root,
+    /** Draw again (a language change). */
+    redraw: () => draw(),
     /** Called each time the view is shown: refresh the status and the list, keep the open chat. */
     async show() {
       draw();

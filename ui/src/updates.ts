@@ -11,6 +11,7 @@
 //   "not this session", and the update button stays in the library.
 
 import { compareVersions } from "./startup";
+import { t } from "./i18n";
 
 export interface PromptEntry {
   version: string;
@@ -46,16 +47,16 @@ export function gamePromptKind(inst: InstallState | null | undefined): PromptKin
 
 /** Tooltip and banner text for a required game update. */
 export function requiredGameText(title: string, inst: InstallState): string {
-  const why = inst.required_reason ? `Required update: ${inst.required_reason}.` : "Required update.";
+  const why = inst.required_reason ? t("upd.requiredWhy", { reason: inst.required_reason }) : t("upd.required");
   const to = inst.min_version ?? inst.latest_version;
-  return `${why} Update ${title}${to ? ` to ${to} or newer` : ""} to play.`;
+  return `${why} ${to ? t("upd.gameToVersion", { title, version: to }) : t("upd.gameToPlay", { title })}`;
 }
 
 /** Tooltip and banner text for a required launcher update. */
 export function requiredLauncherText(version: string, reason: string | null | undefined, belowMinimum: boolean): string {
-  if (reason) return `Required update: ${reason}. Update the launcher to ${version} to keep playing.`;
-  if (belowMinimum) return `This launcher version is no longer supported. Update to ${version} to keep playing online.`;
-  return `Required update. Update the launcher to ${version} to keep playing.`;
+  if (reason) return t("upd.launcherWhy", { reason, version });
+  if (belowMinimum) return t("upd.launcherUnsupported", { version });
+  return t("upd.launcherRequired", { version });
 }
 
 /** Remembers which optional prompts were shown this session. Required ones always show. */

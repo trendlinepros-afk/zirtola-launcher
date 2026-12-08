@@ -46,6 +46,9 @@ pub struct Me {
     pub display_name: String,
     #[serde(default)]
     pub avatar_url: Option<String>,
+    /// The website account's language (read-only; preselects the launcher's first-start language screen).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub locale: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -14,6 +14,8 @@
 // automatic game updates, and otherwise offered the same way (updates.ts).
 // Offline, nothing blocks: the result carries a short note instead.
 
+import { t } from "./i18n";
+
 export const STALE_AFTER_MS = 10 * 60_000;
 
 export interface StartupGame {
@@ -108,8 +110,8 @@ export async function runStartupChecks(d: StartupDeps): Promise<StartupResult> {
       } catch {
         res.launcherInstalling = false;
         res.note = res.launcherUpdateRequired
-          ? "The required launcher update didn't install. Try again from the update button."
-          : "Couldn't install the launcher update. You can try again from the update button.";
+          ? t("upd.noteRequiredFailed")
+          : t("upd.noteInstallFailed");
       }
     }
     if (!res.launcherInstalling) res.launcherPrompt = res.launcherUpdateRequired ? "required" : "optional";
@@ -133,8 +135,8 @@ export async function runStartupChecks(d: StartupDeps): Promise<StartupResult> {
   }
 
   if (!res.note) {
-    if (library.status === "rejected") res.note = "Couldn't check for updates. You can still play; we'll try again later.";
-    else if (launcher.status === "rejected") res.note = "Couldn't check for a launcher update. Games are up to date; we'll try again later.";
+    if (library.status === "rejected") res.note = t("upd.noteGamesFailed");
+    else if (launcher.status === "rejected") res.note = t("upd.noteLauncherFailed");
   }
   return res;
 }

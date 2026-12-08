@@ -2,6 +2,8 @@
 // when crash reports are offered, a report naming Windows' error code. Kept free of DOM/Tauri imports so it can be
 // unit-tested (launch-help.test.ts).
 
+import { t } from "./i18n";
+
 export interface LaunchHelp {
   code: number;
   reason: string;
@@ -39,5 +41,5 @@ export function launchBlocked<R = unknown>(e: unknown): LaunchBlocked<R> | null 
 
 /** Title of the report dialog: a game that never started didn't crash. */
 export function reportTitle(gameTitle: string, c: { launch_failed?: boolean }): string {
-  return c.launch_failed ? `${gameTitle} couldn't start` : `${gameTitle} crashed`;
+  return c.launch_failed ? t("crash.couldntStart", { title: gameTitle }) : t("crash.crashed", { title: gameTitle });
 }

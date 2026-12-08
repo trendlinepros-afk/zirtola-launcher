@@ -29,13 +29,14 @@ import { focusFirst, onGamepadActive, onNavAction } from "./nav";
 import { buyUrl, giftUrl, openLink, ordersUrl, storeUrl } from "./links";
 import { launchBlocked, reportTitle, type LaunchHelp } from "./launch-help";
 import { belowMinimum, needsRecheck, runStartupChecks } from "./startup";
-import { MULTIPLAYER_GAMES, STATUS_LABEL, badgeCount, hostLine, joinLinkInvite, newIncoming, statusText, type Friend, type FriendsList, type GameInvite, type Inbox } from "./friends";
+import { MULTIPLAYER_GAMES, statusLabel, badgeCount, hostLine, joinLinkInvite, newIncoming, statusText, type Friend, type FriendsList, type GameInvite, type Inbox } from "./friends";
 import { PromptMemo, entriesBetween, gamePromptKind, requiredGameText, requiredLauncherText } from "./updates";
 import { parseNotes } from "./notes";
 import { channelOptions, channelPill, currentChannel, switchedText } from "./channels";
 import { blocking, installable, installLine, playBlockedReason } from "./requirements";
 import { gramsValue, hoursValue, ouncesValue, ragsNote, statsFor, type PlayerStats } from "./stats";
 import { createAssistantPanel } from "./assistant-panel";
+import { DEFAULT_LOCALE, LOCALES, date, getLocale, normalizeLocale, setLocale, shortDate, t, tIn, tn, type Key, type Locale } from "./i18n";
 
 // Open a website link; on failure (no URL yet, browser blocked) tell the player.
 function openSite(url: string | null | undefined, what: string) {
@@ -45,6 +46,9 @@ function openSite(url: string | null | undefined, what: string) {
 // ------------------------------------------------------------------ state
 
 type View = "library" | "friends" | "assistant" | "settings" | "requirements";
+
+// The language screen (docs/localization.md): shown at the first start, before anything else, until the player picks.
+type LangPick = { highlighted: Locale; fromAccount: boolean; saving: boolean };
 
 const S = {
   info: null as AppInfo | null,
@@ -81,6 +85,8 @@ const S = {
   stats: null as PlayerStats | null,
   statsLoading: false,
   statsError: false,
+  // The first-start language screen while it is open (no choice in the shared file yet).
+  langPick: null as LangPick | null,
 };
 
 // ------------------------------------------------------------------ dom helpers
@@ -140,9 +146,9 @@ function titlebar() {
     h(
       "div",
       { class: "winctl", "data-nav-skip": true },
-      h("button", { class: "wc", title: "Minimize", onclick: () => w.minimize(), html: icons.min, tabindex: "-1" }),
-      h("button", { class: "wc", title: "Maximize", onclick: () => w.toggleMaximize(), html: icons.max, tabindex: "-1" }),
-      h("button", { class: "wc close", title: "Close", onclick: () => w.close(), html: icons.close, tabindex: "-1" }),
+      h("button", { class: "wc", title: t("win.minimize"), onclick: () => w.minimize(), html: icons.min, tabindex: "-1" }),
+      h("button", { class: "wc", title: t("win.maximize"), onclick: () => w.toggleMaximize(), html: icons.max, tabindex: "-1" }),
+      h("button", { class: "wc close", title: t("win.close"), onclick: () => w.close(), html: icons.close, tabindex: "-1" }),
     ),
   );
 }
@@ -153,17 +159,18 @@ function hints(): HTMLElement | null {
   return h(
     "footer",
     { class: "hints" },
-    k("A", "Select"),
-    k("B", "Back"),
-    S.me ? k("LB / RB", "Switch game") : null,
-    S.me ? k("Start", "Play / Install") : null,
-    S.me ? k("Y", "Redeem key") : null,
-    S.me ? k("View", "Settings") : null,
+    k("A", t("hint.select")),
+    S.langPick ? null : k("B", t("hint.back")),
+    S.me && !S.langPick ? k("LB / RB", t("hint.switchGame")) : null,
+    S.me && !S.langPick ? k("Start", t("hint.playInstall")) : null,
+    S.me && !S.langPick ? k("Y", t("hint.redeem")) : null,
+    S.me && !S.langPick ? k("View", t("hint.settings")) : null,
   );
 }
 
 function body() {
   if (!S.booted) return h("main", { class: "boot" }, h("div", { class: "spinner" }));
+  if (S.langPick) return languageScreen(S.langPick);
   if (!S.me) return signInScreen();
   return h(
     "div",
@@ -211,22 +218,23 @@ function signInScreen() {
       "section",
       { class: "signin-card" },
       h("div", { class: "signin-logo", html: logoMark }),
-      h("h1", {}, "Sign in to Zirtola"),
-      h("p", { class: "muted" }, "Use the same account as on the Zirtola website. Your web browser opens so you can sign in there; the launcher never sees your password."),
+      h("h1", {}, t("signin.title")),
+      h("p", { class: "muted" }, t("signin.body")),
       S.signingIn
         ? h(
             "div",
             { class: "waiting" },
             h("div", { class: "spinner small" }),
-            h("span", {}, "Finish signing in in your browser…"),
-            btn("cancel-signin", "Cancel", () => api.cancelSignIn(), { cls: "ghost" }),
+            h("span", {}, t("signin.waiting")),
+            btn("cancel-signin", t("common.cancel"), () => api.cancelSignIn(), { cls: "ghost" }),
           )
-        : btn("signin", "Sign in with your browser", signIn, { cls: "primary big" }),
+        : btn("signin", t("signin.button"), signIn, { cls: "primary big" }),
       S.offline ? h("p", { class: "error-text" }, S.offline) : null,
-      S.offline ? btn("retry", "Retry", boot, { cls: "ghost" }) : null,
+      S.offline ? btn("retry", t("common.retry"), boot, { cls: "ghost" }) : null,
       S.info?.account_url
-        ? h("p", { class: "muted small" }, "No account yet? ", h("a", { href: "#", "data-nav": true, "data-id": "create-account", onclick: (e: Event) => { e.preventDefault(); void openSite(S.info?.account_url, "account page"); } }, "Create one on the website"), ".")
+        ? h("p", { class: "muted small" }, `${t("signin.noAccount")} `, h("a", { href: "#", "data-nav": true, "data-id": "create-account", onclick: (e: Event) => { e.preventDefault(); void openSite(S.info?.account_url, t("what.accountPage")); } }, t("signin.createAccount")))
         : null,
+      languageSelect("signin-language"),
     ),
     h(
       "section",
@@ -250,7 +258,7 @@ async function signIn() {
     S.me = await api.signIn();
     S.offline = null;
     await loadLibrary();
-    toast(`Signed in as ${S.me.display_name}`);
+    toast(t("signin.signedInAs", { name: S.me.display_name }));
   } catch (e) {
     if (!/cancel/i.test(errorMessage(e))) toast(errorMessage(e), "error");
   } finally {
@@ -285,23 +293,23 @@ function sidebar() {
   return h(
     "nav",
     { class: "sidebar" },
-    item("library", "Library", icons.library),
-    item("friends", "Friends", icons.friends, badgeCount(S.inbox)),
-    item("assistant", "Assistant", icons.assistant),
+    item("library", t("nav.library"), icons.library),
+    item("friends", t("nav.friends"), icons.friends, badgeCount(S.inbox)),
+    item("assistant", t("nav.assistant"), icons.assistant),
     h(
       "button",
-      { class: "nav-item", "data-id": "nav-store", type: "button", onclick: () => void openSite(storeUrl(S.info), "store") },
+      { class: "nav-item", "data-id": "nav-store", type: "button", onclick: () => void openSite(storeUrl(S.info), t("what.store")) },
       h("span", { class: "ico", html: icons.store }),
-      h("span", {}, "Store"),
+      h("span", {}, t("nav.store")),
       h("span", { class: "ico trailing", html: icons.external }),
     ),
     h(
       "button",
       { class: "nav-item", "data-id": "nav-redeem", type: "button", onclick: () => redeemDialog() },
       h("span", { class: "ico", html: icons.key }),
-      h("span", {}, "Redeem a key"),
+      h("span", {}, t("nav.redeem")),
     ),
-    item("settings", "Settings", icons.settings),
+    item("settings", t("nav.settings"), icons.settings),
     h("div", { class: "grow" }),
     S.launcherUpdate
       ? h(
@@ -311,7 +319,7 @@ function sidebar() {
           h(
             "span",
             {},
-            h("strong", {}, S.launcherUpdating ? "Updating launcher…" : `Launcher ${S.launcherUpdate.version}`),
+            h("strong", {}, S.launcherUpdating ? t("nav.updatingLauncher") : t("nav.launcherVersion", { version: S.launcherUpdate.version })),
             h(
               "small",
               {},
@@ -319,7 +327,7 @@ function sidebar() {
                 ? S.launcherUpdating.total
                   ? `${Math.round((S.launcherUpdating.downloaded / S.launcherUpdating.total) * 100)}%`
                   : fmt.bytes(S.launcherUpdating.downloaded)
-                : launcherUpdateRequired() ? "Required update" : "Restart to update",
+                : launcherUpdateRequired() ? t("lib.requiredUpdate") : t("nav.restartToUpdate"),
             ),
           ),
         )
@@ -328,15 +336,15 @@ function sidebar() {
       "div",
       { class: "account" },
       h("div", { class: "avatar" }, fmt.initials(S.me!.display_name)),
-      h("div", { class: "account-name" }, h("strong", {}, S.me!.display_name), h("small", {}, `Launcher ${S.info?.version ?? ""}`)),
-      h("button", { class: "icon-btn", title: "Sign out", "data-id": "signout", onclick: signOut, html: icons.signout, type: "button" }),
+      h("div", { class: "account-name" }, h("strong", {}, S.me!.display_name), h("small", {}, t("nav.launcherVersion", { version: S.info?.version ?? "" }))),
+      h("button", { class: "icon-btn", title: t("nav.signOut"), "data-id": "signout", onclick: signOut, html: icons.signout, type: "button" }),
     ),
   );
 }
 
 async function signOut() {
   if (S.progress.size) {
-    toast("Pause your downloads before signing out.", "error");
+    toast(t("nav.pauseBeforeSignOut"), "error");
     return;
   }
   await api.socialPresence(false).catch(() => undefined);
@@ -371,7 +379,7 @@ function libraryView() {
   const g = selectedGame();
   if (!g) return h("div", { class: "empty" }, h("div", { class: "spinner" }));
   const note = S.checkingUpdates
-    ? h("p", { class: "update-note", "data-id": "update-note" }, h("span", { class: "spinner small" }), "Checking for updates…")
+    ? h("p", { class: "update-note", "data-id": "update-note" }, h("span", { class: "spinner small" }), t("lib.checkingUpdates"))
     : S.updateNote
       ? h("p", { class: "update-note", "data-id": "update-note" }, S.updateNote)
       : null;
@@ -386,10 +394,10 @@ function hero(lg: LibraryGame) {
   const showStats = Boolean(S.me) && (lg.owned || lg.hours_played > 0);
   // (hours and gold are in the stats panel; a game without career stats keeps its hours on this line)
   if (S.me && !showStats && lg.hours_played > 0) meta.push(fmt.hoursPlayed(lg.hours_played));
-  if (inst?.version) meta.push(`Installed ${inst.version}`);
-  if (inst?.update_available && inst.latest_version) meta.push(`Update ${inst.latest_version} ${inst.update_required ? "required" : "available"}`);
-  if (!inst && g.install_size) meta.push(`${fmt.bytes(g.install_size)} download`);
-  if (lg.entitlement) meta.push(lg.entitlement === "purchase" ? "Purchased" : lg.entitlement === "key" ? "Key redeemed" : "Granted by the studio");
+  if (inst?.version) meta.push(t("lib.installedVersion", { version: inst.version }));
+  if (inst?.update_available && inst.latest_version) meta.push(t(inst.update_required ? "lib.updateRequiredMeta" : "lib.updateAvailableMeta", { version: inst.latest_version }));
+  if (!inst && g.install_size) meta.push(t("lib.downloadSize", { size: fmt.bytes(g.install_size) }));
+  if (lg.entitlement) meta.push(lg.entitlement === "purchase" ? t("lib.purchased") : lg.entitlement === "key" ? t("lib.keyRedeemed") : t("lib.granted"));
 
   return h(
     "section",
@@ -410,10 +418,10 @@ function hero(lg: LibraryGame) {
                 class: `pill update ${inst.update_required ? "required" : ""}`,
                 type: "button",
                 "data-id": "update-available",
-                title: inst.update_required ? requiredGameText(g.title, inst) : "See what's new",
+                title: inst.update_required ? requiredGameText(g.title, inst) : t("lib.seeWhatsNew"),
                 onclick: () => void gameUpdatePrompt(lg, { force: true }),
               },
-              `${inst.update_required ? "Required update" : "Update available"}${inst.latest_version ? ` · ${inst.latest_version}` : ""} · What's new`,
+              `${inst.update_required ? t("lib.requiredUpdate") : t("lib.updateAvailable")}${inst.latest_version ? ` · ${inst.latest_version}` : ""} · ${t("lib.whatsNew")}`,
             )
           : null,
       ),
@@ -448,18 +456,18 @@ function statsPanel(lg: LibraryGame) {
   return h(
     "div",
     { class: `stats-panel ${S.statsLoading && !known ? "loading" : ""}`, "data-id": "stats-panel" },
-    tile("hours", "Hours played", hoursValue(hours), s.last_played_at ? `Last played ${new Date(s.last_played_at).toLocaleDateString(undefined, { month: "short", day: "numeric" })}` : "Counted while you play", {
-      title: "Time in a site, not paused, with someone at the controls (quarter hours, rounded down)",
+    tile("hours", t("stats.hours"), hoursValue(hours), s.last_played_at ? t("stats.lastPlayed", { date: shortDate(s.last_played_at) }) : t("stats.countedWhilePlaying"), {
+      title: t("stats.hoursTip"),
     }),
-    tile("rags-gold", "R2R gold recovered", gold(s.rags.gold_recovered_g), known ? `${ouncesValue(s.rags.gold_recovered_ozt)}  ·  ${ragsNote(s.rags)}` : " ", {
+    tile("rags-gold", t("stats.ragsGold"), gold(s.rags.gold_recovered_g), known ? `${ouncesValue(s.rags.gold_recovered_ozt)}  ·  ${ragsNote(s.rags)}` : " ", {
       cls: "gold",
-      title: "Rags to Riches: gold banked over every run you've played",
+      title: t("stats.ragsTip"),
     }),
-    tile("sandbox-gold", "Sandbox gold recovered", gold(s.sandbox.gold_recovered_g), known ? ouncesValue(s.sandbox.gold_recovered_ozt) : " ", {
+    tile("sandbox-gold", t("stats.sandboxGold"), gold(s.sandbox.gold_recovered_g), known ? ouncesValue(s.sandbox.gold_recovered_ozt) : " ", {
       cls: "gold",
-      title: "Sandbox: gold banked on your Sandbox sites",
+      title: t("stats.sandboxTip"),
     }),
-    S.statsError ? h("span", { class: "stats-stale" }, known ? "Not up to date: couldn't reach zirtola.com" : "Couldn't load your stats") : null,
+    S.statsError ? h("span", { class: "stats-stale" }, known ? t("stats.stale") : t("stats.failed")) : null,
   );
 }
 
@@ -496,18 +504,18 @@ function progressPanel(lg: LibraryGame, p?: JobProgress) {
   const pct = p && p.total_bytes ? Math.min(100, (p.done_bytes / p.total_bytes) * 100) : 0;
   const label =
     !p || p.phase === "preparing"
-      ? "Preparing…"
+      ? t("job.preparing")
       : p.phase === "verifying"
-        ? "Verifying files"
+        ? t("job.verifying")
         : p.phase === "committing"
-          ? "Finishing up"
+          ? t("job.finishing")
           : p.phase === "uninstalling"
-            ? "Uninstalling"
+            ? t("job.uninstalling")
             : kind === "update"
-              ? "Updating"
+              ? t("job.updating")
               : kind === "verify"
-                ? "Repairing"
-                : "Downloading";
+                ? t("job.repairing")
+                : t("job.downloading");
   return h(
     "div",
     { class: "progress-panel", "data-progress": lg.game.id },
@@ -519,18 +527,18 @@ function progressPanel(lg: LibraryGame, p?: JobProgress) {
     ),
     h("div", { class: "bar" }, h("div", { class: "fill", style: `width:${pct}%` })),
     h("div", { class: "progress-foot" }, h("span", { class: "p-detail" }, progressDetail(p))),
-    kind !== "uninstall" ? btn("pause", kind === "verify" ? "Cancel" : "Pause", () => api.pause(lg.game.id), { cls: "ghost", icon: icons.pause }) : null,
+    kind !== "uninstall" ? btn("pause", kind === "verify" ? t("common.cancel") : t("job.pause"), () => api.pause(lg.game.id), { cls: "ghost", icon: icons.pause }) : null,
   );
 }
 
 function progressDetail(p?: JobProgress): string {
   if (!p) return "";
-  if (p.phase === "verifying") return `${fmt.bytes(p.done_bytes)} of ${fmt.bytes(p.total_bytes)} checked`;
+  if (p.phase === "verifying") return t("job.checked", { done: fmt.bytes(p.done_bytes), total: fmt.bytes(p.total_bytes) });
   if (p.phase !== "downloading") return "";
-  const parts = [`${fmt.bytes(p.done_bytes)} of ${fmt.bytes(p.total_bytes)}`];
+  const parts = [t("job.of", { done: fmt.bytes(p.done_bytes), total: fmt.bytes(p.total_bytes) })];
   if (p.speed_bps > 0) parts.push(fmt.speed(p.speed_bps));
-  if (p.eta_s != null && p.eta_s > 0) parts.push(`${fmt.duration(p.eta_s)} left`);
-  if (p.reused_bytes > 0) parts.push(`${fmt.bytes(p.reused_bytes)} reused from disk`);
+  if (p.eta_s != null && p.eta_s > 0) parts.push(t("job.left", { time: fmt.duration(p.eta_s) }));
+  if (p.reused_bytes > 0) parts.push(t("job.reused", { size: fmt.bytes(p.reused_bytes) }));
   return parts.join("  ·  ");
 }
 
@@ -543,9 +551,9 @@ function updateProgressDom(p: JobProgress) {
   panel.querySelector<HTMLElement>(".p-detail")!.textContent = progressDetail(p);
   const label = panel.querySelector<HTMLElement>(".p-label")!;
   const want =
-    p.phase === "verifying" ? "Verifying files" : p.phase === "committing" ? "Finishing up" : p.phase === "preparing" ? "Preparing…" : null;
+    p.phase === "verifying" ? t("job.verifying") : p.phase === "committing" ? t("job.finishing") : p.phase === "preparing" ? t("job.preparing") : null;
   if (want) label.textContent = want;
-  else if (p.phase === "downloading") label.textContent = p.kind === "update" ? "Updating" : p.kind === "verify" ? "Repairing" : "Downloading";
+  else if (p.phase === "downloading") label.textContent = p.kind === "update" ? t("job.updating") : p.kind === "verify" ? t("job.repairing") : t("job.downloading");
   return true;
 }
 
@@ -573,16 +581,17 @@ function requirementsLine(g: CatalogGame) {
     h(
       "p",
       { class: "reqs-links" },
-      r?.url ? link("requirements", "System requirements", r.url, "system requirements") : null,
-      bug ? link("report-bug", "Report a bug", bug, "bug forum", icons.bug) : null,
+      r?.url ? link("requirements", t("req.link"), r.url, t("what.requirements")) : null,
+      bug ? link("report-bug", t("req.reportBug"), bug, t("what.bugForum"), icons.bug) : null,
     ),
-    r?.minimum_summary ? h("p", { class: "reqs-min" }, `Minimum: ${r.minimum_summary}${r.minimum_target ? ` (${r.minimum_target})` : ""}`) : null,
+    r?.minimum_summary ? h("p", { class: "reqs-min" }, t("req.minimum", { summary: `${r.minimum_summary}${r.minimum_target ? ` (${r.minimum_target})` : ""}` })) : null,
   );
 }
 
-function buyLabel(g: CatalogGame): string {
+function buyLabel(g: CatalogGame, short = false): string {
   const price = fmt.price(g.price);
-  return price ? `Buy on the website · ${price}` : "Buy on the website";
+  if (short) return price ? t("buy.shortPrice", { price }) : t("buy.short");
+  return price ? t("buy.onWebsitePrice", { price }) : t("buy.onWebsite");
 }
 
 function actions(lg: LibraryGame) {
@@ -593,41 +602,41 @@ function actions(lg: LibraryGame) {
     if (S.pending.has(g.id)) return waitingPanel(g);
     if (g.sales_open === false) {
       row.append(
-        btn("store", buyLabel(g).replace("Buy on the website", "Buy"), () => {}, { cls: "primary big", icon: icons.store, disabled: true, title: "Not on sale yet" }),
-        h("span", { class: "soon-badge" }, "Coming soon"),
-        btn("store-page", "Store page", () => void openSite(g.store_url, "store page"), { cls: "ghost big", icon: icons.external }),
-        btn("redeem", "Redeem a key", () => redeemDialog(), { cls: "ghost big", icon: icons.key }),
+        btn("store", buyLabel(g, true), () => {}, { cls: "primary big", icon: icons.store, disabled: true, title: t("buy.notOnSale") }),
+        h("span", { class: "soon-badge" }, t("buy.comingSoon")),
+        btn("store-page", t("buy.storePage"), () => void openSite(g.store_url, t("what.storePage")), { cls: "ghost big", icon: icons.external }),
+        btn("redeem", t("nav.redeem"), () => redeemDialog(), { cls: "ghost big", icon: icons.key }),
       );
       return row;
     }
     const gift = giftUrl(g);
     row.append(
       btn("store", buyLabel(g), () => buy(g), { cls: "primary big", icon: icons.store }),
-      ...(gift ? [btn("buy-gift", "Buy as a gift", () => buyGift(g), { cls: "ghost big", icon: icons.gift, title: "Buy a key to give to someone else" })] : []),
-      btn("redeem", "Redeem a key", () => redeemDialog(), { cls: "ghost big", icon: icons.key }),
+      ...(gift ? [btn("buy-gift", t("buy.gift"), () => buyGift(g), { cls: "ghost big", icon: icons.gift, title: t("buy.giftTip") })] : []),
+      btn("redeem", t("nav.redeem"), () => redeemDialog(), { cls: "ghost big", icon: icons.key }),
     );
     return row;
   }
   if (!inst) {
-    row.append(btn("install", "Install", () => installDialog(lg), { cls: "primary big", icon: icons.download }));
-    row.append(btn("license", "", () => void licenseDialog(lg), { cls: "ghost square", icon: icons.key, title: "View license key" }));
-    if (S.justOwned.has(g.id)) row.append(h("span", { class: "ready-note" }, h("span", { class: "ico", html: icons.check }), "Purchase complete. Ready to install."));
+    row.append(btn("install", t("common.install"), () => installDialog(lg), { cls: "primary big", icon: icons.download }));
+    row.append(btn("license", "", () => void licenseDialog(lg), { cls: "ghost square", icon: icons.key, title: t("act.viewLicense") }));
+    if (S.justOwned.has(g.id)) row.append(h("span", { class: "ready-note" }, h("span", { class: "ico", html: icons.check }), t("buy.complete")));
     return row;
   }
   if (inst.folder_missing) {
     row.append(
-      btn("reinstall", "Install again", async () => { await api.forget(g.id); await loadLibrary(); installDialog(lg); }, { cls: "primary big", icon: icons.download }),
-      h("span", { class: "warn-text" }, `The install folder is missing: ${inst.path}`),
+      btn("reinstall", t("act.installAgain"), async () => { await api.forget(g.id); await loadLibrary(); installDialog(lg); }, { cls: "primary big", icon: icons.download }),
+      h("span", { class: "warn-text" }, t("act.folderMissing", { path: inst.path })),
     );
     return row;
   }
   if (!inst.version) {
-    row.append(btn("resume", `Resume install${inst.paused_version ? ` (${inst.paused_version})` : ""}`, () => run(() => api.update(g.id)), { cls: "primary big", icon: icons.download }));
-    row.append(btn("cancel-install", "Remove", () => confirmUninstall(lg), { cls: "ghost big", icon: icons.trash }));
+    row.append(btn("resume", inst.paused_version ? t("act.resumeInstallVersion", { version: inst.paused_version }) : t("act.resumeInstall"), () => run(() => api.update(g.id)), { cls: "primary big", icon: icons.download }));
+    row.append(btn("cancel-install", t("act.remove"), () => confirmUninstall(lg), { cls: "ghost big", icon: icons.trash }));
     return row;
   }
   if (inst.update_available || inst.paused_version) {
-    const label = inst.paused_version ? `Resume update to ${inst.paused_version}` : `Update to ${inst.latest_version}`;
+    const label = inst.paused_version ? t("act.resumeUpdate", { version: inst.paused_version }) : t("act.updateTo", { version: inst.latest_version ?? "" });
     row.append(btn("update", label, () => run(() => api.update(g.id)), { cls: "primary big", icon: icons.update }));
     row.append(...playButton(g, "ghost big", inst.update_required ? requiredGameText(g.title, inst) : null));
   } else {
@@ -640,23 +649,23 @@ function actions(lg: LibraryGame) {
     row.append(
       h(
         "div",
-        { class: "channel-pick", role: "radiogroup", "aria-label": "Release channel", title: "Release channel" },
+        { class: "channel-pick", role: "radiogroup", "aria-label": t("act.channel"), title: t("act.channel") },
         ...channels.map((c) =>
           btn(`channel-${c.id}`, c.label, async () => {
             if (c.id === on) return;
             await run(() => api.setBranch(g.id, c.id));
             toast(switchedText(g.title, c.id));
-          }, { cls: `seg ${c.id === on ? `on ${c.id}` : ""}`, title: `${c.label}: ${c.blurb}` }),
+          }, { cls: `seg ${c.id === on ? `on ${c.id}` : ""}`, title: t("ch.option", { label: c.label, blurb: c.blurb }) }),
         ),
       ),
     );
   }
   row.append(
-    btn("whats-new", "", () => void whatsNew(lg), { cls: "ghost square", icon: icons.notes, title: "What's new (release notes)" }),
-    btn("verify", "", () => run(() => api.verify(g.id)), { cls: "ghost square", icon: icons.check, title: "Verify and repair files" }),
-    btn("license", "", () => void licenseDialog(lg), { cls: "ghost square", icon: icons.key, title: "View license key" }),
-    btn("folder", "", () => api.openFolder(g.id), { cls: "ghost square", icon: icons.folder, title: "Open install folder" }),
-    btn("uninstall", "", () => confirmUninstall(lg), { cls: "ghost square", icon: icons.trash, title: "Uninstall" }),
+    btn("whats-new", "", () => void whatsNew(lg), { cls: "ghost square", icon: icons.notes, title: t("act.whatsNewTip") }),
+    btn("verify", "", () => run(() => api.verify(g.id)), { cls: "ghost square", icon: icons.check, title: t("act.verifyTip") }),
+    btn("license", "", () => void licenseDialog(lg), { cls: "ghost square", icon: icons.key, title: t("act.viewLicense") }),
+    btn("folder", "", () => api.openFolder(g.id), { cls: "ghost square", icon: icons.folder, title: t("act.folderTip") }),
+    btn("uninstall", "", () => confirmUninstall(lg), { cls: "ghost square", icon: icons.trash, title: t("common.uninstall") }),
   );
   return row;
 }
@@ -666,13 +675,13 @@ function actions(lg: LibraryGame) {
 function playButton(g: CatalogGame, cls: string, updateReason: string | null = null): HTMLElement[] {
   // A required (mandatory) update blocks Play until it's installed.
   if (updateReason) {
-    return [h("span", { class: "disabled-wrap", title: updateReason }, btn("play", "Play", () => {}, { cls, icon: icons.play, disabled: true, title: updateReason }))];
+    return [h("span", { class: "disabled-wrap", title: updateReason }, btn("play", t("common.play"), () => {}, { cls, icon: icons.play, disabled: true, title: updateReason }))];
   }
   const reason = playBlockedReason(S.prereqs);
-  if (!reason) return [btn("play", "Play", () => launch(g), { cls, icon: icons.play })];
+  if (!reason) return [btn("play", t("common.play"), () => launch(g), { cls, icon: icons.play })];
   return [
-    h("span", { class: "disabled-wrap", title: reason }, btn("play", "Play", () => {}, { cls, icon: icons.play, disabled: true, title: reason })),
-    btn("open-requirements", "Requirements", () => openRequirements(g.id, true), { cls: "ghost big", icon: icons.cross, title: "See what's missing and fix it" }),
+    h("span", { class: "disabled-wrap", title: reason }, btn("play", t("common.play"), () => {}, { cls, icon: icons.play, disabled: true, title: reason })),
+    btn("open-requirements", t("act.requirements"), () => openRequirements(g.id, true), { cls: "ghost big", icon: icons.cross, title: t("act.requirementsTip") }),
   ];
 }
 
@@ -704,7 +713,7 @@ function savePending() {
 function buy(g: CatalogGame) {
   S.pending.set(g.id, Date.now());
   savePending();
-  void openSite(buyUrl(g), "checkout page");
+  void openSite(buyUrl(g), t("what.checkoutPage"));
   render();
   schedulePurchasePoll();
 }
@@ -712,7 +721,7 @@ function buy(g: CatalogGame) {
 // "Buy as a gift": the website's gift checkout. Paying mints a key to pass on and never adds the game to this account,
 // so unlike Buy it doesn't wait for a new game to appear.
 function buyGift(g: CatalogGame) {
-  void openSite(giftUrl(g), "gift checkout page");
+  void openSite(giftUrl(g), t("what.giftCheckoutPage"));
 }
 
 // Under the game's actions: "Buy as a gift" for a game the player already owns (or is waiting on; the Buy row has
@@ -724,11 +733,11 @@ function giftLine(lg: LibraryGame) {
   return h(
     "div",
     { class: "gift-line", "data-id": "gift-line" },
-    inBuyRow ? null : btn("buy-gift", "Buy as a gift", () => buyGift(g), { cls: "ghost", icon: icons.gift, title: "Buy a key to give to someone else" }),
+    inBuyRow ? null : btn("buy-gift", t("buy.gift"), () => buyGift(g), { cls: "ghost", icon: icons.gift, title: t("buy.giftTip") }),
     h(
       "a",
-      { href: "#", "data-id": "gift-orders", onclick: (e: Event) => { e.preventDefault(); void openSite(ordersUrl(S.info), "Orders page"); } },
-      "Gift orders and keys are in your account's Orders page",
+      { href: "#", "data-id": "gift-orders", onclick: (e: Event) => { e.preventDefault(); void openSite(ordersUrl(S.info), t("what.ordersPage")); } },
+      t("buy.giftOrders"),
     ),
   );
 }
@@ -747,12 +756,12 @@ function waitingPanel(g: CatalogGame) {
     h(
       "div",
       { class: "waiting-text" },
-      h("strong", {}, "Waiting for your purchase…"),
-      h("small", {}, "Finish buying on the website. The game appears here as soon as the purchase goes through."),
+      h("strong", {}, t("buy.waiting")),
+      h("small", {}, t("buy.waitingBody")),
     ),
-    btn("purchase-refresh", "Refresh", () => void refreshNow(), { cls: "ghost", icon: icons.update }),
-    btn("purchase-store", "", () => void openSite(buyUrl(g), "checkout page"), { cls: "ghost square", icon: icons.external, title: "Open the store page again" }),
-    btn("purchase-cancel", "", () => stopWaiting(g.id), { cls: "ghost square", icon: icons.close, title: "Stop waiting" }),
+    btn("purchase-refresh", t("common.refresh"), () => void refreshNow(), { cls: "ghost", icon: icons.update }),
+    btn("purchase-store", "", () => void openSite(buyUrl(g), t("what.checkoutPage")), { cls: "ghost square", icon: icons.external, title: t("buy.openAgain") }),
+    btn("purchase-cancel", "", () => stopWaiting(g.id), { cls: "ghost square", icon: icons.close, title: t("buy.stopWaiting") }),
   );
 }
 
@@ -785,7 +794,7 @@ function settlePurchases() {
       S.justOwned.add(lg.game.id);
       S.selected = lg.game.id;
       S.view = "library";
-      toast(`${lg.game.title} is yours. Ready to install.`);
+      toast(t("buy.yours", { title: lg.game.title }));
     }
   }
   savePending();
@@ -807,7 +816,7 @@ function shelf() {
   return h(
     "section",
     { class: "shelf" },
-    h("h2", {}, "Games"),
+    h("h2", {}, t("shelf.games")),
     h(
       "div",
       { class: "shelf-row" },
@@ -816,20 +825,20 @@ function shelf() {
         const pending = !lg.owned && S.pending.has(lg.game.id);
         const fresh = lg.owned && S.justOwned.has(lg.game.id);
         const badge = lg.job
-          ? lg.job === "verify" ? "Verifying" : lg.job === "uninstall" ? "Uninstalling" : "Downloading"
+          ? lg.job === "verify" ? t("shelf.verifying") : lg.job === "uninstall" ? t("shelf.uninstalling") : t("shelf.downloading")
           : pending
-            ? "Waiting for purchase…"
+            ? t("shelf.waiting")
             : !lg.owned
-              ? fmt.price(lg.game.price) || "Locked"
+              ? fmt.price(lg.game.price) || t("shelf.locked")
               : fresh && !lg.install
-                ? "New · Ready to install"
+                ? t("shelf.newReady")
                 : lg.install?.update_available
-                  ? "Update"
+                  ? t("shelf.update")
                   : lg.install?.version
-                    ? "Installed"
+                    ? t("common.installed")
                     : lg.install
-                      ? "Paused"
-                      : "Ready to install";
+                      ? t("shelf.paused")
+                      : t("shelf.ready");
         const state = pending ? "pending" : !lg.owned ? "locked" : fresh ? "owned fresh" : "owned";
         return h(
           "button",
@@ -838,12 +847,12 @@ function shelf() {
             "data-id": `card-${lg.game.id}`,
             type: "button",
             style: `--accent:${lg.game.art.accent}`,
-            title: lg.owned ? `${lg.game.title} (owned)` : `${lg.game.title} (not owned)`,
+            title: lg.owned ? t("shelf.owned", { title: lg.game.title }) : t("shelf.notOwned", { title: lg.game.title }),
             onclick: () => { S.selected = lg.game.id; render(); },
           },
           h("div", { class: "art", html: keyArt(lg.game.id, lg.game.art.accent, lg.game.title) }),
-          !lg.owned ? h("span", { class: "lock", html: pending ? icons.update : icons.lock, title: pending ? "Waiting for purchase" : "Not owned" }) : null,
-          lg.owned ? h("span", { class: "owned-tick", html: icons.check, title: "Owned" }) : null,
+          !lg.owned ? h("span", { class: "lock", html: pending ? icons.update : icons.lock, title: pending ? t("shelf.waitingTip") : t("shelf.notOwnedTip") }) : null,
+          lg.owned ? h("span", { class: "owned-tick", html: icons.check, title: t("shelf.ownedTip") }) : null,
           h("div", { class: "card-text" }, h("strong", {}, lg.game.title), h("span", { class: "badge" }, badge)),
           p && p.total_bytes ? h("div", { class: "mini-bar" }, h("div", { style: `width:${(p.done_bytes / p.total_bytes) * 100}%` })) : null,
         );
@@ -877,16 +886,16 @@ async function launch(g: CatalogGame) {
     }
     if (lg?.install?.update_available && !lg.job) {
       if (S.settings?.auto_update_games) {
-        toast(`${g.title} ${lg.install.latest_version ?? ""} is out. Updating first; press Play when it's done.`);
+        toast(t("launch.updatingFirst", { title: g.title, version: lg.install.latest_version ?? "" }));
         await run(() => api.update(g.id));
         return;
       }
-      toast(`${g.title} ${lg.install.latest_version ?? ""} is available. Starting the version you have.`);
+      toast(t("launch.startingOld", { title: g.title, version: lg.install.latest_version ?? "" }));
     }
   }
   try {
     await api.launch(g.id, g.title);
-    toast(`Starting ${g.title}…`);
+    toast(t("launch.starting", { title: g.title }));
   } catch (e) {
     const blocked = launchBlocked<CrashCandidate>(e);
     if (blocked) launchBlockedDialog(g, blocked.help, blocked.report);
@@ -911,12 +920,12 @@ function launchBlockedDialog(g: CatalogGame, help: LaunchHelp, report: CrashCand
       { "data-id": "launch-blocked" },
       h("p", {}, help.message),
       h("ol", { class: "steps" }, ...help.steps.map((s) => h("li", {}, s))),
-      h("p", { class: "small muted" }, `${g.title} · Windows error ${help.code}`),
+      h("p", { class: "small muted" }, t("launch.windowsError", { title: g.title, code: String(help.code) })),
       h(
         "div",
         { class: "modal-actions" },
-        help.help_url ? btn("launch-help", "Open the help page", () => void openSite(help.help_url, "help page"), { cls: "ghost" }) : null,
-        btn("launch-blocked-ok", "OK", () => close(), { cls: "primary" }),
+        help.help_url ? btn("launch-help", t("launch.openHelp"), () => void openSite(help.help_url, t("what.helpPage")), { cls: "ghost" }) : null,
+        btn("launch-blocked-ok", t("common.ok"), () => close(), { cls: "primary" }),
       ),
     ),
     { onClose: () => { if (report) queueCrash(report); } },
@@ -935,17 +944,17 @@ function deviceConflictDialog(g: CatalogGame, e: CmdError) {
       h(
         "div",
         { class: "device-row" },
-        h("div", {}, h("strong", {}, d.name), h("small", {}, `Activated ${new Date(d.activated_at).toLocaleDateString()} · last used ${new Date(d.last_seen_at).toLocaleDateString()}`)),
-        btn(`deactivate-${d.id}`, "Deactivate and play here", async () => {
+        h("div", {}, h("strong", {}, d.name), h("small", {}, t("dev.activated", { date: date(d.activated_at), last: date(d.last_seen_at) }))),
+        btn(`deactivate-${d.id}`, t("dev.deactivateAndPlay"), async () => {
           if (!confirmBox.checked) {
-            note.textContent = "Tick the box to confirm first.";
+            note.textContent = t("dev.tickFirst");
             note.className = "error-text";
             return;
           }
           try {
             await api.deactivateDevice(d.id);
             close();
-            toast(`${d.name} deactivated. Starting ${g.title} on this PC…`);
+            toast(t("dev.movedStarting", { device: d.name, title: g.title }));
             await launch(g);
           } catch (err) {
             note.textContent = errorMessage(err);
@@ -959,26 +968,26 @@ function deviceConflictDialog(g: CatalogGame, e: CmdError) {
   const note = h(
     "p",
     { class: "muted small" },
-    "Your licence moves with you: it plays on one PC at a time, and you can switch whenever you like. Deactivating is free and the other PC simply stops until you move it back. You can also do this from your account page on the website. ",
-    h("a", { href: "#", "data-id": "devices-learn-more", onclick: (e: Event) => { e.preventDefault(); void openSite(devicesFaqUrl(), "help page"); } }, "Learn more"),
+    `${t("dev.note")} `,
+    h("a", { href: "#", "data-id": "devices-learn-more", onclick: (e: Event) => { e.preventDefault(); void openSite(devicesFaqUrl(), t("what.helpPage")); } }, t("common.learnMore")),
   );
   const close = modal(
-    `${g.title} is active on another PC`,
+    t("dev.title", { title: g.title }),
     h(
       "div",
       {},
       msg,
       list,
-      h("label", { class: "confirm-row" }, confirmBox, h("span", {}, `I'm signed in as ${S.me?.display_name ?? "me"} and want to move ${g.title} to this PC.`)),
+      h("label", { class: "confirm-row" }, confirmBox, h("span", {}, t("dev.confirm", { name: S.me?.display_name ?? t("dev.me"), title: g.title }))),
       note,
-      h("div", { class: "modal-actions" }, btn("cancel", "Not now", () => close(), { cls: "ghost" })),
+      h("div", { class: "modal-actions" }, btn("cancel", t("dev.notNow"), () => close(), { cls: "ghost" })),
     ),
   );
 }
 
 // ------------------------------------------------------------------ license key
 
-const SOURCE_LABEL: Record<string, string> = { purchase: "Purchase", key: "Redeemed key", grant: "Gift from the studio", early_access: "Early access" };
+const SOURCE_LABEL: Record<string, Key> = { purchase: "lic.purchase", key: "lic.key", grant: "lic.grant", early_access: "lic.earlyAccess" };
 
 // Fetched live from the website for the signed-in account each time; the key
 // is only kept in this dialog's memory, never written to disk.
@@ -992,10 +1001,10 @@ async function licenseDialog(lg: LibraryGame) {
   }
   let shown = false;
   const keyText = h("code", { class: "license-key", "data-id": "license-key" }, lic.key_masked ?? "");
-  const showBtn = btn("license-show", "Show", () => {
+  const showBtn = btn("license-show", t("common.show"), () => {
     shown = !shown;
     keyText.textContent = shown ? lic.key : lic.key_masked;
-    showBtn.querySelector("span:last-child")!.textContent = shown ? "Hide" : "Show";
+    showBtn.querySelector("span:last-child")!.textContent = shown ? t("common.hide") : t("common.show");
   }, { cls: "ghost" });
   const keyBlock = lic.key
     ? h(
@@ -1003,42 +1012,42 @@ async function licenseDialog(lg: LibraryGame) {
         { class: "license-key-row" },
         keyText,
         showBtn,
-        btn("license-copy", "Copy", async () => {
+        btn("license-copy", t("common.copy"), async () => {
           try {
             await navigator.clipboard.writeText(lic.key!);
-            toast("Copied");
+            toast(t("lic.copied"));
           } catch {
-            toast("Couldn't copy. Show the key and copy it by hand.", "error");
+            toast(t("lic.copyFailed"), "error");
           }
         }, { cls: "ghost" }),
       )
-    : h("p", { class: "license-none" }, "This game is tied to your Zirtola account. No key needed.");
+    : h("p", { class: "license-none" }, t("lic.noKey"));
 
   const details = h(
     "dl",
     { class: "license-details" },
-    h("dt", {}, "Game"), h("dd", {}, lic.game_title),
-    h("dt", {}, "From"), h("dd", {}, SOURCE_LABEL[lic.source] ?? lic.source),
-    h("dt", {}, "Date"), h("dd", {}, new Date(lic.granted_at).toLocaleDateString()),
-    ...(lic.order_number ? [h("dt", {}, "Order"), h("dd", {}, lic.order_number)] : []),
+    h("dt", {}, t("lic.game")), h("dd", {}, lic.game_title),
+    h("dt", {}, t("lic.from")), h("dd", {}, SOURCE_LABEL[lic.source] ? t(SOURCE_LABEL[lic.source]!) : lic.source),
+    h("dt", {}, t("lic.date")), h("dd", {}, date(lic.granted_at)),
+    ...(lic.order_number ? [h("dt", {}, t("lic.order")), h("dd", {}, lic.order_number)] : []),
   );
 
   const act = h("div", { class: "license-activation" });
   const here = lic.activations.find((a) => a.this_device);
   const other = lic.activations.find((a) => !a.this_device);
-  if (here) act.append(h("p", {}, h("strong", {}, "Active on this PC"), ` (${here.name})`));
+  if (here) act.append(h("p", {}, h("strong", {}, t("lic.activeHere")), ` (${here.name})`));
   if (other) {
     act.append(
       h(
         "div",
         { class: "device-row" },
-        h("div", {}, h("strong", {}, `Active on ${other.name}`), h("small", {}, `last seen ${new Date(other.last_seen_at).toLocaleDateString()}`)),
-        btn("license-deactivate", "Deactivate", async () => {
-          if (!window.confirm(`Deactivate ${lg.game.title} on ${other.name}? It stops working there until you move it back.`)) return;
+        h("div", {}, h("strong", {}, t("lic.activeOn", { device: other.name })), h("small", {}, t("lic.lastSeen", { date: date(other.last_seen_at) }))),
+        btn("license-deactivate", t("lic.deactivate"), async () => {
+          if (!window.confirm(t("lic.confirmDeactivate", { title: lg.game.title, device: other.name }))) return;
           try {
             await api.deactivateDevice(other.id);
             close();
-            toast(`${other.name} deactivated.`);
+            toast(t("lic.deactivated", { device: other.name }));
           } catch (e) {
             handleError(e);
           }
@@ -1046,13 +1055,13 @@ async function licenseDialog(lg: LibraryGame) {
       ),
     );
   }
-  if (!here && !other) act.append(h("p", { class: "muted" }, "Not active on any PC yet. Playing activates this PC."));
+  if (!here && !other) act.append(h("p", { class: "muted" }, t("lic.notActive")));
   act.append(
     h(
       "p",
       { class: "muted small" },
-      "Plays on one PC at a time; switch whenever you like. ",
-      h("a", { href: "#", onclick: (e: Event) => { e.preventDefault(); void openSite(devicesFaqUrl(), "help page"); } }, "Learn more"),
+      `${t("lic.onePc")} `,
+      h("a", { href: "#", onclick: (e: Event) => { e.preventDefault(); void openSite(devicesFaqUrl(), t("what.helpPage")); } }, t("common.learnMore")),
     ),
   );
   const accountUrl = (() => {
@@ -1063,20 +1072,20 @@ async function licenseDialog(lg: LibraryGame) {
     }
   })();
   act.append(
-    h("a", { href: "#", class: "small", "data-nav": true, "data-id": "license-account", onclick: (e: Event) => { e.preventDefault(); void openSite(accountUrl, "account page"); } }, "All your devices on the website"),
+    h("a", { href: "#", class: "small", "data-nav": true, "data-id": "license-account", onclick: (e: Event) => { e.preventDefault(); void openSite(accountUrl, t("what.accountPage")); } }, t("lic.allDevices")),
   );
 
   const close = modal(
-    `${lg.game.title}: license`,
+    t("lic.title", { title: lg.game.title }),
     h(
       "div",
       { class: "license" },
       keyBlock,
       details,
-      h("h4", {}, "Activation"),
+      h("h4", {}, t("lic.activation")),
       act,
-      lic.key ? h("p", { class: "muted small license-safety" }, "Keep your key private. Anyone with it can try to claim your game.") : null,
-      h("div", { class: "modal-actions" }, btn("license-close", "Close", () => close(), { cls: "ghost" })),
+      lic.key ? h("p", { class: "muted small license-safety" }, t("lic.keepPrivate")) : null,
+      h("div", { class: "modal-actions" }, btn("license-close", t("common.close"), () => close(), { cls: "ghost" })),
     ),
   );
 }
@@ -1124,7 +1133,7 @@ async function whatsNew(lg: LibraryGame, opts: { afterUpdate?: boolean } = {}) {
     "div",
     { class: "changelog" },
     entries.length === 0
-      ? h("p", { class: "muted" }, "No release notes yet.")
+      ? h("p", { class: "muted" }, t("notes.none"))
       : h(
           "div",
           {},
@@ -1137,10 +1146,10 @@ async function whatsNew(lg: LibraryGame, opts: { afterUpdate?: boolean } = {}) {
                 { class: "cl-head" },
                 h("strong", {}, en.version),
                 pillFor(en.channel),
-                en.version === installed ? h("span", { class: "pill installed" }, "Installed") : null,
-                h("small", {}, new Date(en.released_at).toLocaleDateString()),
+                en.version === installed ? h("span", { class: "pill installed" }, t("common.installed")) : null,
+                h("small", {}, date(en.released_at)),
               ),
-              renderNotes(en.notes || "No notes for this version."),
+              renderNotes(en.notes || t("notes.noneForVersion")),
             ),
           ),
         ),
@@ -1148,7 +1157,7 @@ async function whatsNew(lg: LibraryGame, opts: { afterUpdate?: boolean } = {}) {
   // The notes follow the channel the game is on; say which when it isn't Stable.
   const ch = channelPill(currentChannel(lg.branch, lg.branches));
   const on = ch ? ` (${ch.label})` : "";
-  modal(opts.afterUpdate ? `${lg.game.title} updated: what's new${on}` : `${lg.game.title}: updates${on}`, h("div", {}, body));
+  modal(opts.afterUpdate ? t("notes.updatedTitle", { title: lg.game.title, on }) : t("notes.title", { title: lg.game.title, on }), h("div", {}, body));
 }
 
 // ------------------------------------------------------------------ update prompts
@@ -1172,10 +1181,10 @@ function changelogList(entries: NoteEntry[]) {
           { class: "cl-head" },
           h("strong", {}, en.version),
           pillFor(en.channel),
-          en.mandatory ? h("span", { class: "pill required", title: en.mandatory_reason ?? "" }, "Required") : null,
-          en.released_at && !Number.isNaN(Date.parse(en.released_at)) ? h("small", {}, new Date(en.released_at).toLocaleDateString()) : null,
+          en.mandatory ? h("span", { class: "pill required", title: en.mandatory_reason ?? "" }, t("upd.requiredPill")) : null,
+          en.released_at && !Number.isNaN(Date.parse(en.released_at)) ? h("small", {}, date(en.released_at)) : null,
         ),
-        renderNotes(en.notes || "No notes for this version."),
+        renderNotes(en.notes || t("notes.noneForVersion")),
       ),
     ),
   );
@@ -1188,12 +1197,12 @@ function updateWindow(o: { id: string; title: string; required: boolean; reason:
       { class: "update-prompt" },
       o.required && o.reason ? h("div", { class: "required-banner", "data-id": "required-reason" }, h("span", { class: "ico", html: icons.update }), h("span", {}, o.reason)) : null,
       h("p", { class: "muted" }, o.intro),
-      o.entries.length ? changelogList(o.entries) : h("p", { class: "muted" }, "No release notes for this update."),
+      o.entries.length ? changelogList(o.entries) : h("p", { class: "muted" }, t("upd.noNotes")),
       h(
         "div",
         { class: "modal-actions" },
-        o.required ? null : btn("update-later", "Later", () => close(), { cls: "ghost" }),
-        btn("update-now", "Update now", () => { close(); void o.onUpdate(); }, { cls: "primary", icon: icons.update }),
+        o.required ? null : btn("update-later", t("upd.later"), () => close(), { cls: "ghost" }),
+        btn("update-now", t("upd.now"), () => { close(); void o.onUpdate(); }, { cls: "primary", icon: icons.update }),
       ),
     );
     const close = modal(o.title, content, { locked: o.required, id: o.id, onClose: resolve });
@@ -1216,10 +1225,10 @@ async function gameUpdatePrompt(lg: LibraryGame, opts: { force?: boolean; requir
   const required = kind === "required";
   await updateWindow({
     id: `game-update-${lg.game.id}`,
-    title: required ? `${lg.game.title}: required update` : `${lg.game.title} ${inst.latest_version} is available`,
+    title: required ? t("upd.gameRequiredTitle", { title: lg.game.title }) : t("upd.gameAvailableTitle", { title: lg.game.title, version: inst.latest_version }),
     required,
     reason: required ? (opts.requiredMessage ?? requiredGameText(lg.game.title, inst)) : null,
-    intro: `You have ${inst.version}. ${entries.length > 1 ? `Here is what changed in the ${entries.length} updates since then.` : "Here is what's new."} Your saves are kept.`,
+    intro: `${t("upd.youHave", { version: inst.version })} ${entries.length > 1 ? tn("upd.changedSince", entries.length) : t("upd.whatsNew")} ${t("upd.savesKept")}`,
     entries,
     onUpdate: () => run(() => api.update(lg.game.id)),
   });
@@ -1238,10 +1247,10 @@ async function launcherUpdatePrompt(opts: { force?: boolean } = {}) {
   if (document.querySelector('[data-id="launcher-update-prompt"]')) return;
   await updateWindow({
     id: "launcher-update-prompt",
-    title: required ? "Launcher: required update" : `Zirtola Launcher ${u.version} is available`,
+    title: required ? t("upd.launcherRequiredTitle") : t("upd.launcherAvailableTitle", { version: u.version }),
     required,
     reason: required ? requiredLauncherText(u.version, u.mandatory_reason, belowMinimum(S.info?.version ?? "0.0.0", S.info?.min_launcher_version)) : null,
-    intro: `You have ${S.info?.version ?? "an older version"}. The launcher restarts to finish; your games and saves aren't touched.`,
+    intro: t("upd.launcherIntro", { version: S.info?.version ?? t("upd.olderVersion") }),
     entries: [{ version: u.version, released_at: u.date ?? "", notes: u.notes ?? "" }],
     onUpdate: installLauncherUpdate,
   });
@@ -1319,7 +1328,7 @@ async function installDialog(lg: LibraryGame) {
   let path = await api.suggestInstallDir(g.title);
   const pathInput = h("input", { class: "text", value: path, "data-id": "install-path", spellcheck: "false" }) as HTMLInputElement;
   const space = h("div", { class: "space" });
-  const installBtn = btn("do-install", "Install", () => void doInstall(), { cls: "primary" });
+  const installBtn = btn("do-install", t("common.install"), () => void doInstall(), { cls: "primary" });
 
   const refreshSpace = async () => {
     path = pathInput.value.trim();
@@ -1328,11 +1337,11 @@ async function installDialog(lg: LibraryGame) {
       const need = g.install_size ?? 0;
       const ok = free_bytes > need + 1e9;
       space.replaceChildren(
-        h("div", {}, h("span", { class: "muted" }, "Download size"), h("strong", {}, fmt.bytes(need))),
-        h("div", {}, h("span", { class: "muted" }, "Free space"), h("strong", { class: ok ? "" : "error-text" }, fmt.bytes(free_bytes))),
+        h("div", {}, h("span", { class: "muted" }, t("inst.downloadSize")), h("strong", {}, fmt.bytes(need))),
+        h("div", {}, h("span", { class: "muted" }, t("inst.freeSpace")), h("strong", { class: ok ? "" : "error-text" }, fmt.bytes(free_bytes))),
       );
       (installBtn as HTMLButtonElement).disabled = !ok;
-      if (!ok) space.append(h("p", { class: "error-text" }, "Not enough free space on that drive."));
+      if (!ok) space.append(h("p", { class: "error-text" }, t("inst.noSpace")));
     } catch (e) {
       space.replaceChildren(h("p", { class: "error-text" }, errorMessage(e)));
     }
@@ -1352,8 +1361,8 @@ async function installDialog(lg: LibraryGame) {
   const content = h(
     "div",
     {},
-    h("p", { class: "muted" }, `Choose where to install ${g.title}. You can pause and resume at any time.`),
-    h("label", { class: "field" }, h("span", {}, "Install folder"), h("div", { class: "row" }, pathInput, btn("browse", "Browse…", async () => {
+    h("p", { class: "muted" }, t("inst.choose", { title: g.title })),
+    h("label", { class: "field" }, h("span", {}, t("inst.folder")), h("div", { class: "row" }, pathInput, btn("browse", t("inst.browse"), async () => {
       const parent = await api.pickFolder();
       if (parent) {
         pathInput.value = await api.suggestInstallDir(g.title, parent);
@@ -1361,21 +1370,21 @@ async function installDialog(lg: LibraryGame) {
       }
     }, { cls: "ghost", icon: icons.folder }))),
     space,
-    h("div", { class: "modal-actions" }, btn("cancel", "Cancel", () => close(), { cls: "ghost" }), installBtn),
+    h("div", { class: "modal-actions" }, btn("cancel", t("common.cancel"), () => close(), { cls: "ghost" }), installBtn),
   );
-  const close = modal(`Install ${g.title}`, content);
+  const close = modal(t("inst.title", { title: g.title }), content);
   refreshSpace();
 }
 
 function redeemDialog() {
   if (document.querySelector(".modal-backdrop")) return;
   const input = h("input", { class: "text key", placeholder: "XXXX-XXXX-XXXX-XXXX", "data-id": "key-input", maxlength: "64", spellcheck: "false", autocomplete: "off" }) as HTMLInputElement;
-  const msg = h("p", { class: "muted" }, "Enter a key from the studio, a bundle or a giveaway. The game is added to your Zirtola account.");
+  const msg = h("p", { class: "muted" }, t("redeem.body"));
   const submit = async () => {
     try {
       const r = await api.redeemKey(input.value);
       close();
-      toast(`${r.game_title} was added to your account.`);
+      toast(t("redeem.added", { title: r.game_title }));
       S.selected = r.entitlement.game_id;
       S.view = "library";
       await loadLibrary();
@@ -1390,8 +1399,8 @@ function redeemDialog() {
     input.value = raw.match(/.{1,4}/g)?.join("-") ?? "";
   });
   const close = modal(
-    "Redeem a key",
-    h("div", {}, msg, input, h("div", { class: "modal-actions" }, btn("cancel", "Cancel", () => close(), { cls: "ghost" }), btn("redeem-go", "Redeem", submit, { cls: "primary" }))),
+    t("redeem.title"),
+    h("div", {}, msg, input, h("div", { class: "modal-actions" }, btn("cancel", t("common.cancel"), () => close(), { cls: "ghost" }), btn("redeem-go", t("redeem.go"), submit, { cls: "primary" }))),
   );
   setTimeout(() => input.focus(), 0);
 }
@@ -1401,32 +1410,32 @@ async function confirmUninstall(lg: LibraryGame) {
   const where = raw ? await api.resolveSaveLocation(raw).catch(() => null) : null;
   const alsoSaves = h("input", { type: "checkbox", "data-id": "delete-saves" }) as HTMLInputElement;
   const close = modal(
-    `Uninstall ${lg.game.title}?`,
+    t("un.title", { title: lg.game.title }),
     h(
       "div",
       {},
-      h("p", { class: "muted" }, `This deletes the game files in ${lg.install?.path}. Only files the game was installed with are removed; anything else in that folder stays. You can install again at any time.`),
+      h("p", { class: "muted" }, t("un.body", { path: lg.install?.path ?? "" })),
       where
         ? h(
             "div",
             { class: "saves-box" },
-            h("p", {}, "Your saves and settings are kept separately, in:"),
+            h("p", {}, t("un.savesKept")),
             h("code", { class: "path", "data-id": "save-path" }, where),
-            h("label", { class: "confirm-row" }, alsoSaves, h("span", {}, "Also delete saves (this can't be undone)")),
+            h("label", { class: "confirm-row" }, alsoSaves, h("span", {}, t("un.alsoSaves"))),
           )
-        : h("p", { class: "muted small" }, "Saves and settings are stored outside the install folder and are not touched."),
+        : h("p", { class: "muted small" }, t("un.savesOutside")),
       h(
         "div",
         { class: "modal-actions" },
-        btn("cancel", "Keep it", () => close(), { cls: "ghost" }),
-        btn("confirm-uninstall", "Uninstall", async () => {
+        btn("cancel", t("un.keep"), () => close(), { cls: "ghost" }),
+        btn("confirm-uninstall", t("common.uninstall"), async () => {
           const deleteSaves = alsoSaves.checked;
           close();
           await run(() => api.uninstall(lg.game.id));
           if (deleteSaves) {
             try {
               const gone = await api.deleteGameSaves(lg.game.id);
-              toast(`Saves deleted from ${gone}.`);
+              toast(t("un.savesDeleted", { path: gone }));
             } catch (e) {
               toast(errorMessage(e), "error");
             }
@@ -1468,64 +1477,75 @@ function settingsView() {
   return h(
     "div",
     { class: "settings" },
-    h("h1", {}, "Settings"),
+    h("h1", {}, t("set.title")),
     h(
       "section",
-      { class: "card" },
-      h("h3", {}, "Downloads"),
+      { class: "card", "data-id": "settings-language" },
+      h("h3", {}, t("lang.setting")),
       h(
         "div",
         { class: "setting" },
-        h("div", {}, h("strong", {}, "Default library folder"), h("small", {}, s.library_dir)),
-        btn("change-lib", "Change…", async () => {
+        h("div", {}, h("strong", {}, t("lang.setting")), h("small", { class: "wrap" }, t("lang.settingBody"))),
+        languageSelect("language"),
+      ),
+    ),
+    h(
+      "section",
+      { class: "card" },
+      h("h3", {}, t("set.downloads")),
+      h(
+        "div",
+        { class: "setting" },
+        h("div", {}, h("strong", {}, t("set.libraryFolder")), h("small", {}, s.library_dir)),
+        btn("change-lib", t("set.change"), async () => {
           const p = await api.pickFolder();
           if (p) save({ library_dir: p });
         }, { cls: "ghost", icon: icons.folder }),
       ),
-      h("div", { class: "setting" }, h("div", {}, h("strong", {}, "Parallel downloads"), h("small", {}, "More can be faster on fast connections.")), h("div", { class: "range" }, par, parVal)),
+      h("div", { class: "setting" }, h("div", {}, h("strong", {}, t("set.parallel")), h("small", {}, t("set.parallelBody"))), h("div", { class: "range" }, par, parVal)),
     ),
     h(
       "section",
       { class: "card" },
-      h("h3", {}, "Launcher"),
-      h("label", { class: "setting" }, h("div", {}, h("strong", {}, "Update the launcher automatically"), h("small", {}, "Checks every time the launcher starts and installs a new version. Required updates always install.")), auto),
-      h("label", { class: "setting" }, h("div", {}, h("strong", {}, "Update games automatically"), h("small", {}, "Checks every time the launcher starts and before you play. Updates never touch your saves or settings.")), autoGames),
+      h("h3", {}, t("set.launcher")),
+      h("label", { class: "setting" }, h("div", {}, h("strong", {}, t("set.autoLauncher")), h("small", {}, t("set.autoLauncherBody"))), auto),
+      h("label", { class: "setting" }, h("div", {}, h("strong", {}, t("set.autoGames")), h("small", {}, t("set.autoGamesBody"))), autoGames),
       h(
         "div",
         { class: "setting" },
-        h("div", {}, h("strong", {}, `Zirtola Launcher ${S.info?.version ?? ""}`), h("small", {}, S.info?.dev_mode ? `Development build · API ${S.info.api_base}` : "Release build")),
-        btn("check-update", "Check for updates", checkLauncherUpdate, { cls: "ghost", icon: icons.update }),
+        h("div", {}, h("strong", {}, t("set.version", { version: S.info?.version ?? "" })), h("small", {}, S.info?.dev_mode ? t("set.devBuild", { api: S.info.api_base }) : t("set.releaseBuild"))),
+        btn("check-update", t("set.checkUpdates"), checkLauncherUpdate, { cls: "ghost", icon: icons.update }),
       ),
-      S.info?.support_url ? h("div", { class: "setting" }, h("div", {}, h("strong", {}, "Help"), h("small", {}, "Support and known issues")), btn("support", "Open support", () => void openSite(S.info?.support_url, "support page"), { cls: "ghost", icon: icons.external })) : null,
+      S.info?.support_url ? h("div", { class: "setting" }, h("div", {}, h("strong", {}, t("set.help")), h("small", {}, t("set.helpBody"))), btn("support", t("set.openSupport"), () => void openSite(S.info?.support_url, t("what.supportPage")), { cls: "ghost", icon: icons.external })) : null,
     ),
     h(
       "section",
       { class: "card" },
-      h("h3", {}, "Privacy"),
+      h("h3", {}, t("set.privacy")),
       h(
         "label",
         { class: "setting" },
         h(
           "div",
           {},
-          h("strong", {}, "Share hardware info"),
-          h("small", { class: "wrap" }, "Sends your Windows version, CPU, RAM, graphics card (memory and driver), display resolutions, free space on the install drive and the launcher version, so the studio knows what to optimise for. No serial numbers, network addresses, user or PC names, or file paths."),
+          h("strong", {}, t("set.shareHw")),
+          h("small", { class: "wrap" }, t("set.shareHwBody")),
         ),
         hw,
       ),
-      h("div", { class: "setting" }, h("div", {}, h("strong", {}, "What is sent"), h("small", {}, "See the exact report from this PC.")), btn("show-hw", "Show", showHardware, { cls: "ghost" })),
+      h("div", { class: "setting" }, h("div", {}, h("strong", {}, t("set.whatIsSent")), h("small", {}, t("set.whatIsSentBody"))), btn("show-hw", t("common.show"), showHardware, { cls: "ghost" })),
       h(
         "label",
         { class: "setting" },
         h(
           "div",
           {},
-          h("strong", {}, "Offer to send crash reports"),
-          h("small", { class: "wrap" }, "When a game crashes, ask whether to send its crash log, crash details and memory dump (with an optional comment) to the studio. Nothing is sent without asking."),
+          h("strong", {}, t("set.crash")),
+          h("small", { class: "wrap" }, t("set.crashBody")),
         ),
         crashes,
       ),
-      h("p", { class: "privacy-note" }, "Signing in also records each PC you play on as a random install id, so the studio can count and reset activations. See the privacy page on the website for details."),
+      h("p", { class: "privacy-note" }, t("set.privacyNote")),
     ),
   );
 }
@@ -1534,13 +1554,13 @@ async function showHardware() {
   try {
     const report = await api.hardwareReport();
     modal(
-      "Hardware report",
+      t("hw.title"),
       h(
         "div",
         {},
-        h("p", { class: "muted" }, S.settings?.share_hardware_info ? "This is sent when you sign in and when it changes." : "Sharing is off: nothing is sent."),
+        h("p", { class: "muted" }, S.settings?.share_hardware_info ? t("hw.sent") : t("hw.off")),
         h("pre", { class: "json" }, JSON.stringify(report, null, 2)),
-        h("div", { class: "modal-actions" }, btn("close-hw", "Close", () => void closeTopModal(), { cls: "primary" })),
+        h("div", { class: "modal-actions" }, btn("close-hw", t("common.close"), () => void closeTopModal(), { cls: "primary" })),
       ),
     );
   } catch (e) {
@@ -1565,43 +1585,43 @@ function nextCrash() {
 
 function crashDialog(c: CrashCandidate) {
   const title = S.library.find((g) => g.game.id === c.game_id)?.game.title ?? c.game_title;
-  const comment = h("textarea", { class: "text comment", rows: "3", maxlength: "2000", placeholder: "What were you doing when it crashed? (optional)", "data-id": "crash-comment" }) as HTMLTextAreaElement;
+  const comment = h("textarea", { class: "text comment", rows: "3", maxlength: "2000", placeholder: t("crash.comment"), "data-id": "crash-comment" }) as HTMLTextAreaElement;
   let done = false;
-  const sendBtn = btn("crash-send", "Send report", () => void send(), { cls: "primary" }) as HTMLButtonElement;
+  const sendBtn = btn("crash-send", t("crash.send"), () => void send(), { cls: "primary" }) as HTMLButtonElement;
   const send = async () => {
     sendBtn.disabled = true;
-    sendBtn.textContent = "Sending...";
+    sendBtn.textContent = t("crash.sending");
     try {
       await api.sendCrashReport(c.id, comment.value);
       done = true;
       close();
-      toast("Crash report sent. Thank you!");
+      toast(t("crash.sent"));
     } catch (e) {
       sendBtn.disabled = false;
-      sendBtn.textContent = "Send report";
+      sendBtn.textContent = t("crash.send");
       toast(errorMessage(e), "error");
     }
   };
   const what = c.files.length
-    ? c.files.map((f) => h("li", {}, `${f.name} (${fmt.bytes(f.size)})`))
-    : [h("li", {}, c.exit_code != null ? `The game exited with code ${c.exit_code}; no crash folder was found.` : "No crash files found.")];
+    ? c.files.map((f) => h("li", {}, t("crash.file", { name: f.name, size: fmt.bytes(f.size) })))
+    : [h("li", {}, c.exit_code != null ? t("crash.exitCode", { code: String(c.exit_code) }) : t("crash.noFiles"))];
   const close = modal(
     reportTitle(title, c),
     h(
       "div",
       {},
-      h("p", { class: "muted" }, c.error ? `"${c.error}"` : c.launch_failed ? "Windows didn't start the game." : "The game closed unexpectedly."),
-      h("p", {}, "Send a crash report to the studio? It helps find and fix the problem."),
-      h("p", { class: "small muted" }, "The report contains:"),
+      h("p", { class: "muted" }, c.error ? `"${c.error}"` : c.launch_failed ? t("crash.notStarted") : t("crash.closed")),
+      h("p", {}, t("crash.ask")),
+      h("p", { class: "small muted" }, t("crash.contains")),
       h(
         "ul",
         { class: "crash-files" },
         ...what,
-        S.settings?.share_hardware_info ? h("li", {}, "your hardware summary (Windows, CPU, RAM, GPU)") : null,
+        S.settings?.share_hardware_info ? h("li", {}, t("crash.hardware")) : null,
         h("li", {}, `${title} ${c.game_version}`),
       ),
       comment,
-      h("div", { class: "modal-actions" }, btn("crash-skip", "Don't send", () => close(), { cls: "ghost" }), sendBtn),
+      h("div", { class: "modal-actions" }, btn("crash-skip", t("crash.dontSend"), () => close(), { cls: "ghost" }), sendBtn),
     ),
     {
       onClose: () => {
@@ -1614,7 +1634,11 @@ function crashDialog(c: CrashCandidate) {
 
 onGameCrashed(queueCrash);
 // A game exited (or a heartbeat landed): show the new hours played.
-onPlaytimeUpdated(() => refreshSoon(0));
+onPlaytimeUpdated(() => {
+  refreshSoon(0);
+  // (a game exited: the player may have changed the language in it)
+  void loadLanguage();
+});
 
 async function checkLauncherUpdate(manual = true) {
   try {
@@ -1622,9 +1646,9 @@ async function checkLauncherUpdate(manual = true) {
     S.launcherUpdate = u;
     render();
     if (u) void launcherUpdatePrompt({ force: manual });
-    else if (manual) toast("The launcher is up to date.");
+    else if (manual) toast(t("upd.upToDate"));
   } catch (e) {
-    if (manual) toast(`Could not check for updates: ${errorMessage(e)}`, "error");
+    if (manual) toast(t("upd.checkFailed", { error: errorMessage(e) }), "error");
   }
 }
 
@@ -1669,7 +1693,7 @@ async function refreshPrereqs(gameId: string | null): Promise<PrereqItem[] | nul
   try {
     S.prereqs = await api.prereqsCheck(gameId, need);
   } catch (e) {
-    toast(`Couldn't check this PC: ${errorMessage(e)}`, "error");
+    toast(t("reqs.checkFailed", { error: errorMessage(e) }), "error");
   }
   return S.prereqs;
 }
@@ -1723,7 +1747,7 @@ function requirementsView() {
   const missing = installable(items);
   const blockers = blocking(items);
   const advisory = blockers.filter((i) => !i.fixable);
-  const title = game ? `${game.title}: what it needs` : "What your games need";
+  const title = game ? t("reqs.gameTitle", { title: game.title }) : t("reqs.title");
 
   const row = (i: PrereqItem) => {
     const ok = i.status === "ok";
@@ -1733,7 +1757,7 @@ function requirementsView() {
     return h(
       "div",
       { class: `req-row ${ok ? "ok" : "bad"}`, "data-req": i.id },
-      h("span", { class: "req-mark", "aria-label": ok ? "Installed" : "Missing", html: ok ? icons.check : icons.cross }),
+      h("span", { class: "req-mark", "aria-label": ok ? t("reqs.installed") : t("reqs.missing"), html: ok ? icons.check : icons.cross }),
       h(
         "div",
         { class: "req-text" },
@@ -1746,7 +1770,7 @@ function requirementsView() {
               { class: "req-advice" },
               i.advice,
               " ",
-              i.advice_url ? h("a", { href: "#", "data-id": `advice-${i.id}`, onclick: (e: Event) => { e.preventDefault(); void openSite(i.advice_url, "help page"); } }, i.id === "gpu" ? "Driver downloads" : "How to") : null,
+              i.advice_url ? h("a", { href: "#", "data-id": `advice-${i.id}`, onclick: (e: Event) => { e.preventDefault(); void openSite(i.advice_url, t("what.helpPage")); } }, i.id === "gpu" ? t("reqs.drivers") : t("reqs.howTo")) : null,
             )
           : null,
         p && !err && p.phase !== "done"
@@ -1754,7 +1778,7 @@ function requirementsView() {
               "div",
               { class: "req-progress" },
               h("div", { class: "bar" }, h("div", { class: `fill ${p.phase === "install" ? "pulse" : ""}`, style: `width:${pct}%` })),
-              h("small", {}, `${p.message ?? p.phase}${p.total && p.phase === "download" ? ` · ${fmt.bytes(p.done)} of ${fmt.bytes(p.total)}` : ""}`),
+              h("small", {}, `${p.message ?? p.phase}${p.total && p.phase === "download" ? ` · ${t("job.of", { done: fmt.bytes(p.done), total: fmt.bytes(p.total) })}` : ""}`),
             )
           : null,
         err
@@ -1765,8 +1789,8 @@ function requirementsView() {
               h(
                 "div",
                 { class: "req-error-actions" },
-                btn(`retry-${i.id}`, "Retry", () => void installMissing([i.id]), { cls: "primary", disabled: r?.installing }),
-                i.manual_url ? btn(`manual-${i.id}`, "Install it yourself from Microsoft", () => void openSite(i.manual_url, "Microsoft download page"), { cls: "ghost", icon: icons.external }) : null,
+                btn(`retry-${i.id}`, t("common.retry"), () => void installMissing([i.id]), { cls: "primary", disabled: r?.installing }),
+                i.manual_url ? btn(`manual-${i.id}`, t("reqs.manual"), () => void openSite(i.manual_url, t("what.msDownload")), { cls: "ghost", icon: icons.external }) : null,
               ),
             )
           : null,
@@ -1780,32 +1804,32 @@ function requirementsView() {
     footer = h(
       "div",
       { class: "req-ask", "data-id": "req-ask" },
-      h("strong", {}, "Install the missing components?"),
-      h("p", { class: "muted" }, "The launcher will install:"),
+      h("strong", {}, t("reqs.ask")),
+      h("p", { class: "muted" }, t("reqs.willInstall")),
       h("ul", {}, ...missing.map((i) => h("li", {}, installLine(i)))),
-      h("p", { class: "muted small" }, "These come straight from Microsoft and are checked for Microsoft's signature before they run. Windows will then ask for permission to make changes to your PC: that is Windows' own prompt, click Yes."),
+      h("p", { class: "muted small" }, t("reqs.fromMicrosoft")),
       h(
         "div",
         { class: "modal-actions" },
-        btn("req-cancel", "Cancel", closeRequirements, { cls: "ghost" }),
-        btn("req-install", "Install the missing components", () => void installMissing(missing.map((i) => i.id)), { cls: "primary" }),
+        btn("req-cancel", t("common.cancel"), closeRequirements, { cls: "ghost" }),
+        btn("req-install", t("reqs.installButton"), () => void installMissing(missing.map((i) => i.id)), { cls: "primary" }),
       ),
     );
   } else if (!busy && !blockers.length && items.length) {
     footer = h(
       "div",
       { class: "req-done" },
-      h("p", {}, h("span", { class: "ok-text" }, "All set."), " Everything the game needs is on this PC."),
+      h("p", {}, h("span", { class: "ok-text" }, t("reqs.allSet")), ` ${t("reqs.allSetBody")}`),
       r?.thenPlay && game
-        ? btn("req-play", `Play ${game.title}`, () => { closeRequirements(); void launch(game); }, { cls: "primary big play", icon: icons.play })
-        : btn("req-continue", "Continue", closeRequirements, { cls: "primary" }),
+        ? btn("req-play", t("reqs.playGame", { title: game.title }), () => { closeRequirements(); void launch(game); }, { cls: "primary big play", icon: icons.play })
+        : btn("req-continue", t("common.continue"), closeRequirements, { cls: "primary" }),
     );
   } else if (!busy && advisory.length) {
     footer = h(
       "div",
       { class: "req-done" },
-      h("p", { class: "muted" }, "The items in red can't be installed by the launcher. Follow the advice next to them, then check again."),
-      h("div", { class: "modal-actions" }, btn("req-back", "Back to the library", closeRequirements, { cls: "ghost" }), btn("req-recheck", "Check again", () => openRequirements(r?.game ?? null, r?.thenPlay ?? false), { cls: "primary" })),
+      h("p", { class: "muted" }, t("reqs.advisory")),
+      h("div", { class: "modal-actions" }, btn("req-back", t("reqs.back"), closeRequirements, { cls: "ghost" }), btn("req-recheck", t("reqs.checkAgain"), () => openRequirements(r?.game ?? null, r?.thenPlay ?? false), { cls: "primary" })),
     );
   }
 
@@ -1813,10 +1837,10 @@ function requirementsView() {
     "div",
     { class: "settings requirements" },
     h("h1", {}, title),
-    h("p", { class: "muted" }, "The launcher checks these before you play. Anything missing is listed in red; it can install what's safe to install, with your permission."),
-    r?.checking && !items.length ? h("div", { class: "waiting" }, h("div", { class: "spinner small" }), h("span", {}, "Checking this PC…")) : null,
+    h("p", { class: "muted" }, t("reqs.intro")),
+    r?.checking && !items.length ? h("div", { class: "waiting" }, h("div", { class: "spinner small" }), h("span", {}, t("reqs.checking"))) : null,
     h("div", { class: "req-list" }, ...items.map(row)),
-    r?.checking && items.length ? h("p", { class: "muted small" }, "Checking again…") : null,
+    r?.checking && items.length ? h("p", { class: "muted small" }, t("reqs.checkingAgain")) : null,
     footer,
   );
 }
@@ -1874,8 +1898,8 @@ async function socialTick() {
 setInterval(() => void socialTick(), SOCIAL_POLL_MS);
 
 function announceInvite(i: GameInvite) {
-  const title = gameTitle(i.game_id) ?? "a game";
-  toast(`${i.from.display_name} invited you to play ${title}.`);
+  const title = gameTitle(i.game_id) ?? t("fr.aGame");
+  toast(t("fr.invitedToast", { name: i.from.display_name, title }));
   void getCurrentWindow().requestUserAttention(2).catch(() => undefined); // (2 = informational: flashes the taskbar)
   if (!document.querySelector(".modal-backdrop")) inviteDialog(i);
 }
@@ -1883,20 +1907,20 @@ function announceInvite(i: GameInvite) {
 function inviteDialog(i: GameInvite) {
   const title = gameTitle(i.game_id) ?? i.game_id;
   const close = modal(
-    `${i.from.display_name} invited you to play`,
+    t("fr.invitedTitle", { name: i.from.display_name }),
     h(
       "div",
       { "data-id": `invite-${i.id}` },
       h("p", {}, h("strong", {}, title), i.site_name ? ` · ${i.site_name}` : ""),
-      h("p", { class: "muted" }, hostLine(i), i.you_host ? ". The game starts and opens a session on a site you pick." : ". The game starts and joins their site."),
+      h("p", { class: "muted" }, `${hostLine(i)}. ${i.you_host ? t("fr.hostStarts") : t("fr.joinStarts")}`),
       h(
         "div",
         { class: "modal-actions" },
-        btn("invite-decline", "Decline", () => {
+        btn("invite-decline", t("common.decline"), () => {
           close();
           void answerInvite(i, "decline");
         }, { cls: "ghost" }),
-        btn("invite-accept", i.you_host ? "Accept and host" : "Accept and join", () => {
+        btn("invite-accept", i.you_host ? t("fr.acceptHost") : t("fr.acceptJoin"), () => {
           close();
           void acceptInvite(i);
         }, { cls: "primary", icon: icons.play }),
@@ -1917,23 +1941,23 @@ async function answerInvite(i: GameInvite, action: "decline" | "cancel") {
 // Accept, then start the game with the invite (it shows "joining" and connects once the host's session is open).
 async function acceptInvite(i: GameInvite) {
   const lg = S.library.find((g) => g.game.id === i.game_id);
-  if (!lg?.owned) return toast(`You don't own ${gameTitle(i.game_id) ?? "this game"}.`, "error");
+  if (!lg?.owned) return toast(t("fr.dontOwn", { title: gameTitle(i.game_id) ?? t("fr.thisGame") }), "error");
   if (!lg.install?.version) {
     S.selected = i.game_id;
     S.view = "library";
     render();
-    return toast(`Install ${lg.game.title} first, then accept again from Friends.`, "error");
+    return toast(t("fr.installFirst", { title: lg.game.title }), "error");
   }
   if (lg.install.update_required || lg.job) {
     S.selected = i.game_id;
     S.view = "library";
     render();
-    return toast(`Update ${lg.game.title} first: you and your friend need the same version.`, "error");
+    return toast(t("fr.updateFirst", { title: lg.game.title }), "error");
   }
   try {
     const r = await api.socialInviteAction(i.id, "accept");
     await api.launch(lg.game.id, lg.game.title, { invite_id: i.id, ticket: r.invite.join_ticket ?? null });
-    toast(i.you_host ? `Starting ${lg.game.title}: pick a site to host.` : `Starting ${lg.game.title} and joining ${i.from.display_name}…`);
+    toast(i.you_host ? t("fr.startingHost", { title: lg.game.title }) : t("fr.startingJoin", { title: lg.game.title, name: i.from.display_name }));
   } catch (e) {
     if (errorCode(e) === "device_conflict") deviceConflictDialog(lg.game, e as CmdError);
     else handleError(e);
@@ -1942,10 +1966,10 @@ async function acceptInvite(i: GameInvite) {
 }
 
 async function joinFromLink(inviteId: string) {
-  if (!S.me) return toast("Sign in first, then use the link again.", "error");
+  if (!S.me) return toast(t("fr.signInFirst"), "error");
   await socialTick();
   const i = S.inbox?.incoming.find((x) => x.id === inviteId);
-  if (!i) return toast("That invite has expired or was cancelled.", "error");
+  if (!i) return toast(t("fr.inviteGone"), "error");
   S.view = "friends";
   render();
   await acceptInvite(i);
@@ -1953,17 +1977,17 @@ async function joinFromLink(inviteId: string) {
 
 async function inviteFriend(f: Friend) {
   const game = inviteGame();
-  if (!game) return toast("Invites are for a multiplayer game you own.", "error");
+  if (!game) return toast(t("fr.needGame"), "error");
   try {
     const r = await api.socialInvite(f.id, game);
     const lg = S.library.find((g) => g.game.id === game);
     if (r.invite.you_host && lg?.install?.version) {
-      toast(`Invite sent. You host: starting ${lg.game.title}, open the site you want to share.`);
+      toast(t("fr.sentYouHost", { title: lg.game.title }));
       await api.launch(lg.game.id, lg.game.title, { invite_id: r.invite.id, ticket: null });
     } else if (r.invite.you_host) {
-      toast(`Invite sent. Install ${lg?.game.title ?? "the game"} to host.`);
+      toast(t("fr.sentInstall", { title: lg?.game.title ?? t("fr.theGame") }));
     } else {
-      toast(`Invite sent. ${f.display_name}'s PC is the stronger one, so they host: you'll join when they accept.`);
+      toast(t("fr.sentTheyHost", { name: f.display_name }));
     }
   } catch (e) {
     handleError(e);
@@ -1977,13 +2001,13 @@ function friendsView() {
     return h("div", { class: "empty" }, h("div", { class: "spinner" }));
   }
   const game = inviteGame();
-  const input = h("input", { class: "text", placeholder: "Zirtola username", "data-id": "friend-name", maxlength: "64", spellcheck: "false", autocomplete: "off" }) as HTMLInputElement;
+  const input = h("input", { class: "text", placeholder: t("fr.username"), "data-id": "friend-name", maxlength: "64", spellcheck: "false", autocomplete: "off" }) as HTMLInputElement;
   const add = async () => {
     const name = input.value.trim();
     if (!name) return;
     try {
       const r = await api.socialFriendRequest(name);
-      toast(r.state === "friends" ? `You and ${name} are friends now.` : `Friend request sent to ${name}.`);
+      toast(r.state === "friends" ? t("fr.nowFriends", { name }) : t("fr.requestSent", { name }));
       input.value = "";
       await loadFriends();
     } catch (e) {
@@ -1997,23 +2021,23 @@ function friendsView() {
   return h(
     "div",
     { class: "friends" },
-    h("h1", {}, "Friends"),
-    h("p", { class: "muted" }, game ? `Invite a friend to play ${gameTitle(game)} together. The stronger PC hosts the site.` : "Friends from zirtola.com. Multiplayer invites need a multiplayer game you own (Dirt Digger)."),
+    h("h1", {}, t("fr.title")),
+    h("p", { class: "muted" }, game ? t("fr.introGame", { title: gameTitle(game) ?? game }) : t("fr.introNoGame")),
     S.friendsError ? h("p", { class: "error-text" }, S.friendsError) : null,
-    h("div", { class: "friend-add" }, input, btn("friend-add", "Add friend", () => void add(), { cls: "secondary" })),
+    h("div", { class: "friend-add" }, input, btn("friend-add", t("fr.add"), () => void add(), { cls: "secondary" })),
     invites.length
       ? h(
           "section",
           {},
-          h("h2", {}, "Game invites"),
+          h("h2", {}, t("fr.invites")),
           ...invites.map((i) =>
             h(
               "div",
               { class: "friend-row invite" },
-              h("div", { class: "friend-main" }, h("strong", {}, i.direction === "incoming" ? `${i.from.display_name} invited you` : `You invited ${i.to.display_name}`), h("small", {}, `${gameTitle(i.game_id) ?? i.game_id} · ${hostLine(i)}${i.status === "accepted" ? " · accepted" : ""}`)),
-              i.direction === "incoming" && i.status === "pending" ? btn(`inv-accept-${i.id}`, i.you_host ? "Accept and host" : "Accept and join", () => void acceptInvite(i), { cls: "primary" }) : null,
-              i.direction === "incoming" && i.status === "accepted" && !i.you_host ? btn(`inv-join-${i.id}`, "Join again", () => void acceptInvite(i), { cls: "secondary" }) : null,
-              btn(`inv-x-${i.id}`, i.direction === "incoming" && i.status === "pending" ? "Decline" : i.status === "accepted" ? "Leave" : "Cancel", () => void answerInvite(i, i.direction === "incoming" && i.status === "pending" ? "decline" : "cancel"), { cls: "ghost" }),
+              h("div", { class: "friend-main" }, h("strong", {}, i.direction === "incoming" ? t("fr.invitedYou", { name: i.from.display_name }) : t("fr.youInvited", { name: i.to.display_name })), h("small", {}, `${gameTitle(i.game_id) ?? i.game_id} · ${hostLine(i)}${i.status === "accepted" ? ` · ${t("fr.accepted")}` : ""}`)),
+              i.direction === "incoming" && i.status === "pending" ? btn(`inv-accept-${i.id}`, i.you_host ? t("fr.acceptHost") : t("fr.acceptJoin"), () => void acceptInvite(i), { cls: "primary" }) : null,
+              i.direction === "incoming" && i.status === "accepted" && !i.you_host ? btn(`inv-join-${i.id}`, t("fr.joinAgain"), () => void acceptInvite(i), { cls: "secondary" }) : null,
+              btn(`inv-x-${i.id}`, i.direction === "incoming" && i.status === "pending" ? t("common.decline") : i.status === "accepted" ? t("fr.leave") : t("common.cancel"), () => void answerInvite(i, i.direction === "incoming" && i.status === "pending" ? "decline" : "cancel"), { cls: "ghost" }),
             ),
           ),
         )
@@ -2022,15 +2046,15 @@ function friendsView() {
       ? h(
           "section",
           {},
-          h("h2", {}, "Friend requests"),
+          h("h2", {}, t("fr.requests")),
           ...fl.incoming.map((r) =>
             h(
               "div",
               { class: "friend-row" },
               h("div", { class: "avatar" }, fmt.initials(r.user.display_name)),
               h("div", { class: "friend-main" }, h("strong", {}, r.user.display_name), h("small", {}, `@${r.user.username}`)),
-              btn(`req-accept-${r.id}`, "Accept", async () => { await api.socialFriendRequestAction(r.id, "accept").catch(handleError); await loadFriends(); void socialTick(); }, { cls: "primary" }),
-              btn(`req-decline-${r.id}`, "Decline", async () => { await api.socialFriendRequestAction(r.id, "decline").catch(handleError); await loadFriends(); void socialTick(); }, { cls: "ghost" }),
+              btn(`req-accept-${r.id}`, t("common.accept"), async () => { await api.socialFriendRequestAction(r.id, "accept").catch(handleError); await loadFriends(); void socialTick(); }, { cls: "primary" }),
+              btn(`req-decline-${r.id}`, t("common.decline"), async () => { await api.socialFriendRequestAction(r.id, "decline").catch(handleError); await loadFriends(); void socialTick(); }, { cls: "ghost" }),
             ),
           ),
         )
@@ -2038,7 +2062,7 @@ function friendsView() {
     h(
       "section",
       {},
-      h("h2", {}, `Friends${fl ? ` · ${fl.friends.filter((f) => f.presence.status !== "offline").length} online` : ""}`),
+      h("h2", {}, fl ? t("fr.online", { n: fl.friends.filter((f) => f.presence.status !== "offline").length }) : t("fr.title")),
       fl && fl.friends.length
         ? h(
             "div",
@@ -2047,23 +2071,170 @@ function friendsView() {
               h(
                 "div",
                 { class: `friend-row ${f.presence.status}` },
-                h("div", { class: "avatar" }, fmt.initials(f.display_name), h("span", { class: `presence-dot ${f.presence.status}`, title: STATUS_LABEL[f.presence.status] })),
+                h("div", { class: "avatar" }, fmt.initials(f.display_name), h("span", { class: `presence-dot ${f.presence.status}`, title: statusLabel(f.presence.status) })),
                 h("div", { class: "friend-main" }, h("strong", {}, f.display_name), h("small", {}, statusText(f, gameTitle))),
                 game
-                  ? btn(`invite-${f.id}`, "Invite to play", () => void inviteFriend(f), {
+                  ? btn(`invite-${f.id}`, t("fr.invite"), () => void inviteFriend(f), {
                       cls: f.presence.status === "offline" ? "ghost" : "secondary",
                       icon: icons.play,
                       disabled: !f.can_invite,
-                      title: f.can_invite ? undefined : `${f.display_name} doesn't own ${gameTitle(game)} or isn't taking invites`,
+                      title: f.can_invite ? undefined : t("fr.cantInvite", { name: f.display_name, title: gameTitle(game) ?? game }),
                     })
                   : null,
               ),
             ),
           )
-        : h("p", { class: "muted" }, "No friends yet. Add someone by their Zirtola username, or from their profile on zirtola.com."),
-      fl?.outgoing.length ? h("p", { class: "muted" }, `Waiting for ${fl.outgoing.map((r) => r.user.display_name).join(", ")} to accept.`) : null,
+        : h("p", { class: "muted" }, t("fr.none")),
+      fl?.outgoing.length ? h("p", { class: "muted" }, t("fr.waitingFor", { names: fl.outgoing.map((r) => r.user.display_name).join(", ") })) : null,
     ),
   );
+}
+
+// ------------------------------------------------------------------ language
+
+// One choice for the launcher and the game, kept in %LOCALAPPDATA%\Zirtola\settings\language.json (language.rs,
+// docs/localization.md). Changing it here takes effect at once and the next game start gets -culture=<code>.
+
+let resolveLanguageChosen: () => void = () => {};
+const languageChosen = new Promise<void>((r) => (resolveLanguageChosen = r));
+
+function applyLocale(l: Locale) {
+  setLocale(l);
+  document.documentElement.lang = l;
+}
+
+/** Read the shared file and follow it. Null when there is no choice yet (or it can't be read). */
+async function loadLanguage(): Promise<Locale | null> {
+  let l: Locale | null = null;
+  try {
+    l = normalizeLocale((await api.getLanguage())?.locale);
+  } catch {
+    /* no file, or the Rust side couldn't read it: no choice */
+  }
+  if (l && l !== getLocale()) {
+    applyLocale(l);
+    panel?.redraw();
+    if (S.booted) render();
+  }
+  return l;
+}
+
+/** Save a choice the player made, then show everything in it. */
+async function chooseLanguage(l: Locale): Promise<boolean> {
+  try {
+    await api.setLanguage(l);
+  } catch (e) {
+    toast(t("lang.saveFailed", { error: errorMessage(e) }), "error");
+    return false;
+  }
+  applyLocale(l);
+  panel?.redraw();
+  render();
+  return true;
+}
+
+function langOption(id: string, l: (typeof LOCALES)[number], on: boolean, onPick: () => void, onFocus?: () => void) {
+  const b = h(
+    "button",
+    { class: `lang-option ${on ? "on" : ""}`, type: "button", "data-id": id, lang: l.code, role: "radio", "aria-checked": on ? "true" : "false", onclick: onPick },
+    h("span", { class: "lang-name" }, l.name),
+    h("span", { class: "ico lang-tick", html: icons.check }),
+  );
+  if (onFocus) b.addEventListener("focus", onFocus);
+  return b;
+}
+
+// The first start: every language in its own name, the text above them in the highlighted one.
+function languageScreen(p: LangPick) {
+  const L = p.highlighted;
+  const title = h("h1", { "data-lp": "title", lang: L }, tIn(L, "lang.title"));
+  const body = h("p", { class: "muted", "data-lp": "body", lang: L }, tIn(L, "lang.body"));
+  const acct = p.fromAccount ? h("p", { class: "muted small", "data-lp": "account", lang: L }, tIn(L, "lang.fromAccount")) : null;
+  const go = btn("lang-continue", tIn(L, "common.continue"), () => void confirm(), { cls: "primary big", disabled: p.saving });
+  go.setAttribute("lang", L);
+  const preview = (l: Locale) => {
+    if (!S.langPick || S.langPick.highlighted === l) return;
+    S.langPick.highlighted = l;
+    // in place (no re-render), so focus and the pad's repeat aren't disturbed
+    for (const [el, key] of [[title, "lang.title"], [body, "lang.body"], [acct, "lang.fromAccount"]] as const) {
+      if (el) {
+        el.textContent = tIn(l, key);
+        el.setAttribute("lang", l);
+      }
+    }
+    go.querySelector("span:last-child")!.textContent = tIn(l, "common.continue");
+    go.setAttribute("lang", l);
+    app.querySelectorAll<HTMLElement>(".lang-option").forEach((b) => {
+      const on = b.getAttribute("lang") === l;
+      b.classList.toggle("on", on);
+      b.setAttribute("aria-checked", on ? "true" : "false");
+    });
+  };
+  const confirm = async () => {
+    if (!S.langPick || S.langPick.saving) return;
+    S.langPick.saving = true;
+    const l = S.langPick.highlighted;
+    if (await chooseLanguage(l)) {
+      S.langPick = null;
+      resolveLanguageChosen();
+    } else if (S.langPick) {
+      S.langPick.saving = false;
+    }
+  };
+  return h(
+    "main",
+    { class: "langpick", "data-id": "language-screen" },
+    h(
+      "section",
+      { class: "langpick-card" },
+      h("div", { class: "signin-logo", html: icons.globe }),
+      title,
+      body,
+      acct,
+      h(
+        "div",
+        { class: "lang-grid", role: "radiogroup" },
+        ...LOCALES.map((l) => langOption(`lang-${l.code}`, l, l.code === L, () => { preview(l.code); void confirm(); }, () => preview(l.code))),
+      ),
+      go,
+    ),
+  );
+}
+
+function focusLanguage() {
+  const want = S.langPick ? `lang-${S.langPick.highlighted}` : undefined;
+  setTimeout(() => focusFirst(want), 0);
+}
+
+// Settings and the sign-in screen: the current language; it opens the list.
+function languageSelect(id: string) {
+  const cur = LOCALES.find((l) => l.code === getLocale())!;
+  return btn(id, cur.name, () => languageDialog(), { cls: "ghost lang-current", icon: icons.globe, title: t("lang.setting") });
+}
+
+function languageDialog() {
+  if (document.querySelector(".modal-backdrop")) return;
+  const now = getLocale();
+  const close = modal(
+    t("lang.setting"),
+    h(
+      "div",
+      { "data-id": "language-dialog" },
+      h("p", { class: "muted" }, t("lang.settingBody")),
+      h(
+        "div",
+        { class: "lang-grid", role: "radiogroup" },
+        ...LOCALES.map((l) =>
+          langOption(`langdlg-${l.code}`, l, l.code === now, async () => {
+            close();
+            if (l.code !== now && (await chooseLanguage(l.code)) && S.view === "settings") focusFirst("language");
+          }),
+        ),
+      ),
+      h("div", { class: "modal-actions" }, btn("lang-close", t("common.close"), () => close(), { cls: "ghost" })),
+    ),
+  );
+  setTimeout(() => focusFirst(`langdlg-${now}`), 0);
 }
 
 // ------------------------------------------------------------------ toasts
@@ -2083,6 +2254,10 @@ function toast(text: string, kind: "info" | "error" = "info") {
 // ------------------------------------------------------------------ events & boot
 
 onNavAction((a) => {
+  if (S.langPick) {
+    // the language screen takes no shortcuts (it has nothing behind it to go back to)
+    return;
+  }
   if (a === "back") {
     if (closeTopModal()) return;
     if (S.view === "requirements") {
@@ -2122,7 +2297,7 @@ onJobFinished(async (f) => {
   S.progress.delete(f.game_id);
   const title = S.library.find((g) => g.game.id === f.game_id)?.game.title ?? f.game_id;
   if (f.ok) {
-    const done = { install: `${title} is installed.`, update: `${title} is up to date.`, verify: f.message ?? `${title} verified.`, uninstall: `${title} was uninstalled.` }[f.kind];
+    const done = { install: t("done.installed", { title }), update: t("done.updated", { title }), verify: f.message ?? t("done.verified", { title }), uninstall: t("done.uninstalled", { title }) }[f.kind];
     toast(done);
     if (f.kind === "update") {
       // Offer the release notes right after an update.
@@ -2132,10 +2307,10 @@ onJobFinished(async (f) => {
       return;
     }
   } else if (f.paused) {
-    toast(f.kind === "verify" ? "Verification cancelled." : `${title} paused. Resume any time.`);
+    toast(f.kind === "verify" ? t("done.verifyCancelled") : t("done.paused", { title }));
   } else {
     if (f.code === "signed_out") S.me = null;
-    toast(`${title}: ${f.message ?? "failed"}`, "error");
+    toast(t("done.failed", { title, message: f.message ?? t("common.failed") }), "error");
   }
   if (S.me) await loadLibrary();
   else render();
@@ -2144,7 +2319,7 @@ onJobFinished(async (f) => {
 onPrereqProgress((p) => {
   if (!S.req) return;
   S.req.progress.set(p.id, p);
-  if (p.phase === "error") S.req.errors.set(p.id, p.message ?? "Install failed.");
+  if (p.phase === "error") S.req.errors.set(p.id, p.message ?? t("reqs.installFailed"));
   render();
 });
 
@@ -2156,6 +2331,8 @@ onLauncherUpdateProgress((p) => {
 async function boot() {
   S.booted = false;
   render();
+  // The shared language file first (docs/localization.md), so everything after is in the player's language.
+  const choice = await loadLanguage();
   try {
     S.info = await api.appInfo();
   } catch (e) {
@@ -2175,7 +2352,17 @@ async function boot() {
     S.me = await api.restoreSession();
     S.offline = null;
   } catch (e) {
-    S.offline = `Can't reach Zirtola right now (${errorMessage(e)}).`;
+    S.offline = t("signin.offline", { error: errorMessage(e) });
+  }
+  // No choice yet: the language screen before anything else (the account's language preselected when it has one).
+  if (!choice) {
+    const fromAccount = normalizeLocale(S.me?.locale);
+    S.langPick = { highlighted: fromAccount ?? DEFAULT_LOCALE, fromAccount: Boolean(fromAccount), saving: false };
+    applyLocale(S.langPick.highlighted);
+    S.booted = true;
+    render();
+    focusLanguage();
+    await languageChosen;
   }
   S.booted = true;
   await startupUpdateChecks();
@@ -2230,7 +2417,7 @@ async function startupUpdateChecks() {
   S.updateNote = res.note;
   if (res.autoUpdating.length) {
     const names = res.autoUpdating.map((id) => S.library.find((g) => g.game.id === id)?.game.title ?? id);
-    toast(`Updating ${names.join(", ")}.`);
+    toast(t("upd.autoUpdating", { names: names.join(", ") }));
   }
   render();
   // Offer what was found, one window at a time: the launcher first.
@@ -2249,7 +2436,11 @@ function refreshSoon(minGapMs: number) {
   lastRefresh = Date.now();
   void loadLibrary();
 }
-window.addEventListener("focus", () => refreshSoon(S.pending.size ? 0 : 60_000));
+window.addEventListener("focus", () => {
+  refreshSoon(S.pending.size ? 0 : 60_000);
+  // (the game may have changed the language while the launcher was in the background)
+  if (S.booted && !S.langPick) void loadLanguage();
+});
 setInterval(() => refreshSoon(0), 15 * 60_000);
 
 // zirtola://refresh[?game=<id>] (the website's "Return to the launcher" link):

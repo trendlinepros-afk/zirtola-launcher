@@ -1,6 +1,8 @@
 // The stats panel: the signed-in player's hours played and gold recovered per game, as the website counts them
 // (GET /v1/me/stats). Nothing is added up here: the numbers are the website's own, only formatted.
 
+import { num as fmtNum, t, tn } from "./i18n";
+
 export interface ModeGold {
   gold_recovered_g: number;
   gold_recovered_ozt: number;
@@ -47,7 +49,7 @@ export function statsFor(s: PlayerStats | null | undefined, gameId: string): Pla
 /** Hours as the website gives them (quarter hours): "0", "5.25", "1,204.5". */
 export function hoursValue(h: number): string {
   const v = num(h);
-  return v.toLocaleString("en-US", { minimumFractionDigits: v % 1 ? 2 : 0, maximumFractionDigits: 2 });
+  return fmtNum(v, { minimumFractionDigits: v % 1 ? 2 : 0, maximumFractionDigits: 2 });
 }
 
 /** Grams as the website keeps them, to the milligram, never rounded: "0.004 g", "12.75 g", "4.551 g", "1,204.60 g".
@@ -55,7 +57,7 @@ export function hoursValue(h: number): string {
  *  4.551 g as "4.55 g" beside the website's "4.551 g".) */
 export function gramsValue(g: number): string {
   const v = Math.round(num(g) * 1000) / 1000;
-  return `${v.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 3 })} g`;
+  return t("unit.g", { n: fmtNum(v, { minimumFractionDigits: 2, maximumFractionDigits: 3 }) });
 }
 
 /** Troy ounces (31.1034768 g each), cut (never rounded up) to the digits shown: "0.409 ozt", "26.11 ozt". 31.103 g is
@@ -65,12 +67,12 @@ export function ouncesValue(ozt: number): string {
   const digits = v >= 10 ? 2 : 3;
   const f = 10 ** digits;
   const cut = Math.floor(v * f + 1e-7) / f;
-  return `${cut.toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits })} ozt`;
+  return t("unit.ozt", { n: fmtNum(cut, { minimumFractionDigits: digits, maximumFractionDigits: digits }) });
 }
 
 /** The small line under Rags to Riches gold: the current run, or how many runs it adds up. */
 export function ragsNote(r: PlayerGameStats["rags"]): string {
-  if (r.current_run) return `${gramsValue(r.current_run.gold_recovered_g)} this run`;
-  if (r.runs > 0) return r.runs === 1 ? "No run going" : `Over ${r.runs} runs`;
-  return "No run yet";
+  if (r.current_run) return t("stats.thisRun", { grams: gramsValue(r.current_run.gold_recovered_g) });
+  if (r.runs > 0) return r.runs === 1 ? t("stats.noRunGoing") : tn("stats.overRuns", r.runs);
+  return t("stats.noRunYet");
 }

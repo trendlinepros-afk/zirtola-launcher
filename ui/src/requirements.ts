@@ -1,6 +1,8 @@
 // Requirements screen logic, kept pure for tests (requirements.test.ts).
 // The checks themselves run in Rust (src-tauri/src/prereqs.rs).
 
+import { num, t } from "./i18n";
+
 export interface PrereqItem {
   id: string;
   name: string;
@@ -30,7 +32,7 @@ export function installable(items: PrereqItem[] | null | undefined): PrereqItem[
 export function sizeLabel(bytes: number | null | undefined): string {
   if (!bytes) return "";
   const mb = bytes / (1024 * 1024);
-  return mb >= 1024 ? `about ${(mb / 1024).toFixed(1)} GB` : `about ${Math.max(1, Math.round(mb))} MB`;
+  return mb >= 1024 ? t("reqs.aboutGB", { n: num(mb / 1024, { minimumFractionDigits: 1, maximumFractionDigits: 1 }) }) : t("reqs.aboutMB", { n: Math.max(1, Math.round(mb)) });
 }
 
 /** "Microsoft Visual C++ Runtime: about 18 MB, included with the game" */
@@ -43,5 +45,5 @@ export function installLine(i: PrereqItem): string {
 export function playBlockedReason(items: PrereqItem[] | null | undefined): string | null {
   const b = blocking(items);
   if (!b.length) return null;
-  return `Can't play yet: ${b.map((i) => i.name).join("; ")}. Open Requirements to fix it.`;
+  return t("reqs.cantPlay", { items: b.map((i) => i.name).join("; ") });
 }

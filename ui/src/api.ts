@@ -6,6 +6,8 @@ export interface Me {
   id: string;
   display_name: string;
   avatar_url?: string | null;
+  /** The website account's language (read-only; only preselects the first-start language screen). */
+  locale?: string | null;
 }
 
 export interface CatalogGame {
@@ -229,6 +231,9 @@ export const api = {
   openUrl: (url: string) => invoke<void>("open_url", { url }),
   openFolder: (gameId: string) => invoke<void>("open_install_folder", { gameId }),
   getSettings: () => invoke<Settings>("get_settings"),
+  // The shared language choice, %LOCALAPPDATA%Zirtolasettingsanguage.json (language.rs)
+  getLanguage: () => invoke<{ locale: string; set_by: string } | null>("get_language"),
+  setLanguage: (locale: string) => invoke<void>("set_language", { locale }),
   setSettings: (settings: Settings) => invoke<void>("set_settings", { settings }),
   checkLauncherUpdate: () =>
     invoke<LauncherUpdateInfo | null>("check_launcher_update"),

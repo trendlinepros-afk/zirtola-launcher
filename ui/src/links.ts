@@ -2,6 +2,8 @@
 // be unit-tested (links.test.ts). Rule: a click never fails silently; if there
 // is no URL or the browser can't be opened, the player gets a toast saying why.
 
+import { t } from "./i18n";
+
 export interface SiteInfo {
   api_base?: string | null;
   store_url?: string | null;
@@ -60,7 +62,7 @@ export async function openLink(
   deps: { openUrl: (url: string) => Promise<unknown>; toast: Toast; describeError: (e: unknown) => string },
 ): Promise<boolean> {
   if (!url) {
-    deps.toast(`Can't open the ${what}: the Zirtola website isn't reachable right now. Check your connection and try again.`, "error");
+    deps.toast(t("link.unreachable", { what }), "error");
     return false;
   }
   try {

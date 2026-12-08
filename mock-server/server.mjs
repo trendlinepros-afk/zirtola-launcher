@@ -11,6 +11,7 @@
 //      MOCK_AUTO_APPROVE (account id: approve sign-ins without showing the picker),
 //      MOCK_ASSISTANT (on | off | error | disabled: the player assistant's state; off answers "unavailable", error
 //      fails midway, disabled answers 403 assistant_disabled with MOCK_ASSISTANT_NOTE as the admin's note).
+//      MOCK_ME_LOCALE (e.g. de: the account language GET /v1/me answers, which preselects the launcher's first-start screen).
 import http from "node:http";
 import crypto from "node:crypto";
 import { createReadStream, existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from "node:fs";
@@ -747,7 +748,7 @@ const server = http.createServer(async (req, res) => {
       if (!acct) return err(res, 401, "unauthorized", "Access token missing or expired.");
       if (req.method === "GET" && p === "/v1/me") {
         const a = account(acct);
-        return send(res, 200, { id: a.id, display_name: a.display_name, avatar_url: null });
+        return send(res, 200, { id: a.id, display_name: a.display_name, avatar_url: null, ...(process.env.MOCK_ME_LOCALE ? { locale: process.env.MOCK_ME_LOCALE } : {}) });
       }
       if (req.method === "GET" && p === "/v1/entitlements") {
         return send(res, 200, { entitlements: entitlementsFor(acct) });

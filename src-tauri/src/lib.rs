@@ -7,6 +7,7 @@ mod crash;
 mod durable;
 mod hardware;
 mod jobs;
+mod language;
 mod playtime;
 mod prereqs;
 mod reports;
@@ -139,6 +140,8 @@ pub fn run() {
             commands::open_url,
             commands::open_install_folder,
             commands::get_settings,
+            language::get_language,
+            language::set_language,
             commands::set_settings,
             commands::check_launcher_update,
             commands::install_launcher_update,

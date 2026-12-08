@@ -136,14 +136,44 @@ names stay English.
   (Microsoft YaHei UI, Yu Gothic UI / Meiryo UI), picked through `:lang()` rules on `<html lang>`.
   Nothing is downloaded.
 
-## 6. Adding or changing a string
+## 6. Game implementation
+
+- `Source/GranitePit/Core/Language.h/.cpp` (`GPLanguage`): the language list, code normalizing
+  (`pt_br`, `de-AT`, `zh-Hans` and the like), reading and writing the shared file, and the start
+  order (`-culture=`, the file, English). It runs in the module's `StartupModule`, before any
+  screen. The editor, commandlets (the text gather) and a dedicated server keep English.
+- Inside the engine zh-CN is `zh-Hans` (the folder name of its data); `DefaultGame.ini` maps
+  `zh-CN` to it so `-culture=zh-CN` works too.
+- Text in code is `LOCTEXT("Key", "English")` inside a `LOCTEXT_NAMESPACE`. A screen's FText
+  updates by itself when the language changes; a screen that builds strings once (the settings
+  pages) rebuilds after a pick (`GPLanguage::OnChanged()`).
+- Dev and console text, logs, cvar names and save data stay English. Product and map names stay
+  as they are (Dirt Digger, Zirtola, Rags to Riches, Black Fork, Claim 1).
+- Settings > Display > Language lists every language in its own name, changes it live and writes
+  the file with `set_by: "game"`. If the file can't be written the language still changes for the
+  run and the player is told.
+- Text files: `Config/Localization/Game_{Gather,Export,Import,Compile}.ini` and
+  `Content/Localization/Game/<culture>/Game.po` (what a translator edits) and `Game.locres` (what the
+  game loads). `Tools/loc/loc.ps1 all` gathers new text, keeps every translation made and compiles.
+  The gather reads `Source/GranitePit` only (not the map editor).
+- Fonts: the game's Slate font (the engine's Roboto) falls back to the engine's own
+  `DroidSansFallback` for Chinese and Japanese, which ships in the pak. Nothing is downloaded.
+- Packaging: `InternationalizationPreset=All` (the English preset has no data for the other
+  languages' numbers and dates) and every culture in `CulturesToStage`.
+- Address forms match the launcher: de du, es tú, it tu, pl ty, pt-BR você, tr sen, zh 你;
+  fr vous, ru вы, ja polite form.
+- Still English (text built in code, not yet LOCTEXT): the Controls page rows, parts of the custom
+  rules and Rags to Riches screens and the ledger lines, parts of the multiplayer, shop and
+  achievements screens, the demo menu and the HUD. Every LOCTEXT already in the game is translated.
+
+## 7. Adding or changing a string (launcher)
 
 1. Add the English text to `ui/src/i18n/en.ts`.
 2. `npm run test:ui` lists the keys each language is missing. Add them to every language file.
 3. Keep product names as they are. Keep UI text short: buttons and labels in German and Russian run
    about 30% longer than English, so check the screen.
 
-## 7. Later
+## 8. Later
 
 - The startup message boxes (startup.rs) could read the language file and carry their own short
   translations; they show before any UI exists.

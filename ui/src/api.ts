@@ -246,7 +246,7 @@ export const api = {
   setSettings: (settings: Settings) => invoke<void>("set_settings", { settings }),
   checkLauncherUpdate: () =>
     invoke<LauncherUpdateInfo | null>("check_launcher_update"),
-  installLauncherUpdate: () => invoke<void>("install_launcher_update"),
+  installLauncherUpdate: (auto = false) => invoke<void>("install_launcher_update", { auto }),
   startupDeepLink: () => invoke<string | null>("startup_deep_link"),
 };
 

@@ -2399,7 +2399,7 @@ async function startupUpdateChecks() {
       S.launcherUpdating = { downloaded: 0, total: null };
       render();
       try {
-        await api.installLauncherUpdate(); // restarts the launcher
+        await api.installLauncherUpdate(true); // restarts the launcher (automatic: not again if its last setup failed)
       } catch (e) {
         S.launcherUpdating = null;
         throw e;

@@ -31,10 +31,11 @@
 ;   2. what is left is ended: zirtola-launcher.exe and the WebView2 processes
 ;      from this folder (installer/end-launcher.ps1: Stop-Process, then
 ;      taskkill /T /F), after asking first when the player started this by hand;
-;   3. still there (elevated): the same script again with administrator rights
-;      (one Windows prompt), unless silent;
+;   3. still there (elevated): those process ids are ended with administrator
+;      rights (one Windows prompt, waited for at most 60 s), unless silent;
 ;   4. still there (stuck): the exe is renamed aside, which Windows allows for a
-;      running exe, and deleted at the next restart. The check then passes and
+;      running exe, and deleted at the next restart (with administrator rights) or
+;      by the next update/uninstall. The check then passes and
 ;      the new exe (or the uninstall) goes ahead.
 ; Only processes whose exe is inside $INSTDIR are touched.
 
@@ -47,6 +48,14 @@
 !macroend
 
 !macro ZL_END_RUNNING_LAUNCHER
+  ; Old exes renamed aside by an earlier run (step 4): Delete /REBOOTOK needs administrator rights, so
+  ; without them they stay; remove the ones no longer running now.
+  FindFirst $R8 $R9 "$INSTDIR\${MAINBINARYNAME}.exe.old-*"
+  ${DoWhile} $R9 != ""
+    Delete "$INSTDIR\$R9"
+    FindNext $R8 $R9
+  ${Loop}
+  FindClose $R8
   ${If} ${FileExists} "$INSTDIR\${MAINBINARYNAME}.exe"
     InitPluginsDir
     File "/oname=$PLUGINSDIR\end-launcher.ps1" "${ZL_HOOKS_DIR}\end-launcher.ps1"
@@ -68,9 +77,10 @@
       ${If} $R4 != 0
       ${AndIf} $R4 != "error"
       ${AndIfNot} ${Silent}
+        ; (0.2.19: the prompt comes from a separate process and is waited for at most 60 s, so a prompt
+        ; nobody answers can't hold the setup; 0.2.18's ExecShellWait waited for it forever)
         DetailPrint "The Zirtola Launcher runs as administrator: asking Windows to close it..."
-        ExecShellWait "runas" "$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\end-launcher.ps1" -Dir "$INSTDIR" -Kill' SW_HIDE
-        !insertmacro ZL_RUN_END_LAUNCHER 0 ""
+        !insertmacro ZL_RUN_END_LAUNCHER 0 "-Elevate -ElevateWaitSec 60"
       ${EndIf}
       ${If} $R4 != 0
       ${AndIf} $R4 != "error"
@@ -80,7 +90,7 @@
         Rename "$INSTDIR\${MAINBINARYNAME}.exe" "$INSTDIR\${MAINBINARYNAME}.exe.old-$4"
         ${IfNot} ${Errors}
           Delete /REBOOTOK "$INSTDIR\${MAINBINARYNAME}.exe.old-$4"
-          DetailPrint "An old Zirtola Launcher process would not close; its file is removed when Windows restarts."
+          DetailPrint "An old Zirtola Launcher process would not close; its file is removed at the next update or restart."
         ${EndIf}
       ${EndIf}
     ${EndIf}

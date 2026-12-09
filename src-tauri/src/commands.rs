@@ -976,8 +976,25 @@ pub async fn check_launcher_update(app: AppHandle, state: State<'_, AppState>) -
     }
 }
 
+/// The last launcher update whose setup this launcher started: `<version>\t<unix seconds>` (data folder).
+const UPDATE_ATTEMPT_FILE: &str = "launcher-update-attempt.txt";
+/// An automatic update (at start) of a version whose setup was already started this long ago and didn't
+/// install isn't started again by itself: the player gets the update prompt instead (no update-close-start loop).
+const UPDATE_RETRY_AFTER_SECS: u64 = 60 * 60;
+
+fn unix_now() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+/// Seconds since this launcher last started the setup of `version`, if it did.
+fn update_attempted(data_dir: &std::path::Path, version: &str) -> Option<u64> {
+    let s = std::fs::read_to_string(data_dir.join(UPDATE_ATTEMPT_FILE)).ok()?;
+    let (v, t) = s.trim().split_once('\t')?;
+    (v == version).then(|| unix_now().saturating_sub(t.parse().unwrap_or(0)))
+}
+
 #[tauri::command]
-pub async fn install_launcher_update(app: AppHandle, state: State<'_, AppState>) -> CmdResult<()> {
+pub async fn install_launcher_update(app: AppHandle, state: State<'_, AppState>, auto: Option<bool>) -> CmdResult<()> {
     if !state.jobs.lock().unwrap().is_empty() {
         return Err(CmdError::new(
             "busy",
@@ -998,6 +1015,17 @@ pub async fn install_launcher_update(app: AppHandle, state: State<'_, AppState>)
     if crate::reports::GAMES_RUNNING.load(std::sync::atomic::Ordering::SeqCst) > 0 {
         // (the launcher times the game and catches its crash: it can't close for its setup now)
         return Err(CmdError::new("busy", "Close the game before updating the launcher."));
+    }
+    if auto.unwrap_or(false) {
+        if let Some(ago) = update_attempted(&state.data_dir, &update.version).filter(|s| *s < UPDATE_RETRY_AFTER_SECS) {
+            // Its setup ran and this is still the old launcher: the setup didn't finish. Starting it again by
+            // itself at every start is the loop players saw; the prompt (click to update) still works.
+            crate::startup::note(format!(
+                "launcher update {}: its setup was started {ago} s ago and didn't install; not starting it again automatically",
+                update.version
+            ));
+            return Err(CmdError::new("update_retry", "The last launcher update didn't finish."));
+        }
     }
     let mut downloaded: u64 = 0;
     let handle = app.clone();
@@ -1023,6 +1051,7 @@ pub async fn install_launcher_update(app: AppHandle, state: State<'_, AppState>)
     }
     let setup = std::env::temp_dir().join(format!("zirtola-launcher-{}-setup.exe", update.version));
     std::fs::write(&setup, &bytes).map_err(|e| CmdError::new("updater", format!("saving the update: {e}")))?;
+    let _ = std::fs::write(state.data_dir.join(UPDATE_ATTEMPT_FILE), format!("{}\t{}", update.version, unix_now()));
     crate::selfupdate::run_setup_and_quit(&app, &setup).map_err(|e| CmdError::new("updater", e))?;
     Ok(())
 }

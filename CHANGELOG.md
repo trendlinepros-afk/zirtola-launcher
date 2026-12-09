@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.19
+
+**Updates**
+- Fixed the launcher trying to update itself again and again on some PCs ("stuck in a loop"). The fix in 0.2.18 that closes a launcher left running in the background never actually ran: the installer thought nothing was running and stopped at "Failed to kill Zirtola Launcher" as before. It now waits for the old launcher, closes it, asks Windows once when the old launcher runs as administrator (and carries on by itself after a minute if nobody answers), and as a last resort moves the old file aside so the update can finish.
+- If an update started at launch didn't finish, the launcher no longer starts it again by itself at every start. It shows the update instead, and you can click it to try again.
+
 ## 0.2.18
 
 **Updates and uninstalling**

@@ -17,3 +17,80 @@
     RMDir "$INSTDIR"
   ${EndIf}
 !macroend
+
+; A launcher still running from the install folder (0.2.18).
+;
+; Tauri's template then checks with Windows Restart Manager whether
+; zirtola-launcher.exe is in use and, if Restart Manager can't end the process,
+; stops with "Failed to kill Zirtola Launcher. Please close it first then try
+; again" (players hit it after 0.2.17 went live, in updates and in the
+; uninstaller). Restart Manager can't end a launcher that runs as administrator
+; when the setup doesn't, nor one that is stuck part-way through closing. So
+; before that check:
+;   1. an update waits up to 15 s for the old launcher, which closes itself for it;
+;   2. what is left is ended: zirtola-launcher.exe and the WebView2 processes
+;      from this folder (installer/end-launcher.ps1: Stop-Process, then
+;      taskkill /T /F), after asking first when the player started this by hand;
+;   3. still there (elevated): the same script again with administrator rights
+;      (one Windows prompt), unless silent;
+;   4. still there (stuck): the exe is renamed aside, which Windows allows for a
+;      running exe, and deleted at the next restart. The check then passes and
+;      the new exe (or the uninstall) goes ahead.
+; Only processes whose exe is inside $INSTDIR are touched.
+
+; (__FILEDIR__ is this folder only while this file is being included)
+!define ZL_HOOKS_DIR "${__FILEDIR__}"
+
+!macro ZL_RUN_END_LAUNCHER wait kill
+  nsExec::ExecToLog '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\end-launcher.ps1" -Dir "$INSTDIR" -WaitSec ${wait} ${kill}'
+  Pop $R4 ; launcher processes still running from $INSTDIR ("error" if PowerShell didn't run)
+!macroend
+
+!macro ZL_END_RUNNING_LAUNCHER
+  ${If} ${FileExists} "$INSTDIR\${MAINBINARYNAME}.exe"
+    InitPluginsDir
+    File "/oname=$PLUGINSDIR\end-launcher.ps1" "${ZL_HOOKS_DIR}\end-launcher.ps1"
+    !insertmacro ZL_RUN_END_LAUNCHER 0 ""
+    ${If} $R4 != 0
+    ${AndIf} $R4 != "error"
+      ${If} $UpdateMode = 1
+        DetailPrint "Waiting for the Zirtola Launcher to close..."
+        !insertmacro ZL_RUN_END_LAUNCHER 15 "-Kill"
+      ${Else}
+        ${IfNot} ${Silent}
+        ${AndIf} $PassiveMode <> 1
+          MessageBox MB_OKCANCEL|MB_ICONINFORMATION "The Zirtola Launcher is running. Click OK to close it and continue." IDOK zl_end_ok
+          Abort "The Zirtola Launcher is still running. Close it, then try again."
+          zl_end_ok:
+        ${EndIf}
+        !insertmacro ZL_RUN_END_LAUNCHER 0 "-Kill"
+      ${EndIf}
+      ${If} $R4 != 0
+      ${AndIf} $R4 != "error"
+      ${AndIfNot} ${Silent}
+        DetailPrint "The Zirtola Launcher runs as administrator: asking Windows to close it..."
+        ExecShellWait "runas" "$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\end-launcher.ps1" -Dir "$INSTDIR" -Kill' SW_HIDE
+        !insertmacro ZL_RUN_END_LAUNCHER 0 ""
+      ${EndIf}
+      ${If} $R4 != 0
+      ${AndIf} $R4 != "error"
+        ; stuck closing: move the exe out of the way, delete it at the next restart
+        System::Call 'kernel32::GetTickCount()i.r4'
+        ClearErrors
+        Rename "$INSTDIR\${MAINBINARYNAME}.exe" "$INSTDIR\${MAINBINARYNAME}.exe.old-$4"
+        ${IfNot} ${Errors}
+          Delete /REBOOTOK "$INSTDIR\${MAINBINARYNAME}.exe.old-$4"
+          DetailPrint "An old Zirtola Launcher process would not close; its file is removed when Windows restarts."
+        ${EndIf}
+      ${EndIf}
+    ${EndIf}
+  ${EndIf}
+!macroend
+
+!macro NSIS_HOOK_PREINSTALL
+  !insertmacro ZL_END_RUNNING_LAUNCHER
+!macroend
+
+!macro NSIS_HOOK_PREUNINSTALL
+  !insertmacro ZL_END_RUNNING_LAUNCHER
+!macroend

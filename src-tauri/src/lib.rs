@@ -13,6 +13,7 @@ mod prereqs;
 mod reports;
 mod running;
 mod saves;
+mod selfupdate;
 mod social;
 mod startup;
 mod state;
@@ -185,6 +186,10 @@ pub fn run() {
             app.run(|_, event| {
                 if let tauri::RunEvent::Exit = event {
                     startup::note("exit");
+                    if selfupdate::QUITTING.load(std::sync::atomic::Ordering::SeqCst) {
+                        // (closing for the update's setup: end now, so nothing can keep this process half-closed)
+                        selfupdate::end_this_process();
+                    }
                 }
             });
         }

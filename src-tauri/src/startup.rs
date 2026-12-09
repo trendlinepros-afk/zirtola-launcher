@@ -89,6 +89,11 @@ pub fn begin() -> bool {
         std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_default(),
         args
     ));
+    #[cfg(windows)]
+    if unsafe { windows::Win32::UI::Shell::IsUserAnAdmin() }.as_bool() {
+        // (a setup or uninstaller started without administrator rights can't close an elevated launcher)
+        note("running as administrator (elevated)");
+    }
     std::panic::set_hook(Box::new(|info| {
         let msg = info.to_string();
         note(format!("PANIC: {msg}"));

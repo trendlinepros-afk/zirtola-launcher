@@ -995,10 +995,15 @@ pub async fn install_launcher_update(app: AppHandle, state: State<'_, AppState>)
     else {
         return Ok(());
     };
+    if crate::reports::GAMES_RUNNING.load(std::sync::atomic::Ordering::SeqCst) > 0 {
+        // (the launcher times the game and catches its crash: it can't close for its setup now)
+        return Err(CmdError::new("busy", "Close the game before updating the launcher."));
+    }
     let mut downloaded: u64 = 0;
     let handle = app.clone();
-    update
-        .download_and_install(
+    // download() checks the signature against the updater public key built into the launcher.
+    let bytes = update
+        .download(
             move |chunk, total| {
                 downloaded += chunk as u64;
                 let _ = handle.emit(
@@ -1010,7 +1015,16 @@ pub async fn install_launcher_update(app: AppHandle, state: State<'_, AppState>)
         )
         .await
         .map_err(|e| CmdError::new("updater", e.to_string()))?;
-    app.restart();
+    crate::startup::note(format!("launcher update {}: downloaded and verified ({} bytes)", update.version, bytes.len()));
+    if bytes.starts_with(b"PK") {
+        // (a zipped bundle: the updater plugin unpacks and runs it, then exits the old way)
+        update.install(&bytes).map_err(|e| CmdError::new("updater", e.to_string()))?;
+        app.restart();
+    }
+    let setup = std::env::temp_dir().join(format!("zirtola-launcher-{}-setup.exe", update.version));
+    std::fs::write(&setup, &bytes).map_err(|e| CmdError::new("updater", format!("saving the update: {e}")))?;
+    crate::selfupdate::run_setup_and_quit(&app, &setup).map_err(|e| CmdError::new("updater", e))?;
+    Ok(())
 }
 
 pub fn cancel_all_jobs(app: &AppHandle) -> bool {

@@ -493,6 +493,10 @@ pub async fn apply(
             }
         }
     }
+    // (Linux: the manifest has no file modes; the game's programs and libraries are made executable here)
+    if let Err(e) = super::fix_exec_permissions(&root, target) {
+        log::warn!("could not set execute permissions in {}: {e}", root.display());
+    }
     write_atomic(
         &state_dir(&root).join("manifest.json"),
         &serde_json::to_vec_pretty(target_env).map_err(anyhow::Error::from)?,

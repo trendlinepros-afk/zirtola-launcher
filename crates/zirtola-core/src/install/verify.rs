@@ -125,6 +125,10 @@ pub async fn verify(
         }
     }
     report.checked_bytes = counter.load(Ordering::Relaxed);
+    // (Linux: a mode lost outside the launcher is repaired too; the hashes can't see it)
+    if let Err(e) = super::fix_exec_permissions(root, m) {
+        log::warn!("could not set execute permissions in {}: {e}", root.display());
+    }
     emit(total);
     Ok(report)
 }

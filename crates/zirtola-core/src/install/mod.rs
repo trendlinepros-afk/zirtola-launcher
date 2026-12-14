@@ -19,10 +19,12 @@
 //! stays playable, and an interrupted job resumes from the journal.
 
 mod apply;
+mod perms;
 mod registry;
 mod verify;
 
 pub use apply::{apply, ApplyOptions, InstallError, Journal};
+pub use perms::{fix_exec_permissions, needs_exec};
 pub use registry::{InstallRecord, Registry};
 pub use verify::{uninstall, verify, VerifyReport};
 
@@ -233,6 +235,16 @@ pub fn launch_target(
     for (k, v) in extra_env {
         cmd.env(k, v);
     }
+    #[cfg(unix)]
+    {
+        // Linux: the files must be executable (the manifest carries no modes; see perms.rs), and the game gets its
+        // own process group so it is not ended with the launcher (or a terminal the launcher was started from).
+        use std::os::unix::process::CommandExt;
+        if let Err(e) = fix_exec_permissions(root, m) {
+            log::warn!("could not set execute permissions in {}: {e}", root.display());
+        }
+        cmd.process_group(0).stdin(std::process::Stdio::null());
+    }
     cmd.spawn()
 }
 
@@ -335,5 +347,40 @@ mod launch_tests {
         let target = LaunchTarget { exe: dir.path().join("nope.exe"), lead_args: vec![] };
         let err = launch_target(dir.path(), &m, &target, "t", "http://x", &[], &[]).unwrap_err();
         assert_eq!(err.raw_os_error(), Some(2));
+    }
+}
+
+#[cfg(all(test, unix))]
+mod launch_tests_unix {
+    use super::*;
+    use crate::manifest::{FileEntry, LaunchSpec};
+
+    /// A Linux build: the launch script arrives without its execute bit (the manifest has no modes), is made
+    /// executable at launch, runs in the install folder and gets the session variables.
+    #[test]
+    fn a_script_without_its_mode_starts_and_gets_the_session() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let script = dir.path().join("Game.sh");
+        std::fs::write(&script, "#!/bin/sh\nenv | grep ^ZIRTOLA_ > \"$(dirname \"$0\")/env.txt\"\necho \"$@\" > args.txt\n").unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o644)).unwrap();
+        let m = Manifest {
+            schema: 1,
+            game_id: "dirt-simulator".into(),
+            version: "0.6.0".into(),
+            build_id: "test".into(),
+            platform: "linux64".into(),
+            created_at: "2026-12-14T00:00:00Z".into(),
+            launch: LaunchSpec { executable: "Game.sh".into(), args: vec!["-windowed".into()], working_dir: None },
+            total_size: 0,
+            files: vec![FileEntry { path: "Game.sh".into(), size: 0, sha256: String::new(), chunks: vec![] }],
+        };
+        let mut child = launch_with_env(dir.path(), &m, "header.payload.sig", "http://127.0.0.1:8787", &[("ZIRTOLA_PLAY_SESSION_ID", "run-abcdefgh")]).unwrap();
+        assert!(child.wait().unwrap().success());
+        let env = std::fs::read_to_string(dir.path().join("env.txt")).unwrap();
+        for want in ["ZIRTOLA_SESSION_TOKEN=header.payload.sig", "ZIRTOLA_GAME_VERSION=0.6.0", "ZIRTOLA_PLAY_SESSION_ID=run-abcdefgh"] {
+            assert!(env.lines().any(|l| l.trim() == want), "missing {want} in {env}");
+        }
+        assert_eq!(std::fs::read_to_string(dir.path().join("args.txt")).unwrap().trim(), "-windowed -zirtola");
     }
 }

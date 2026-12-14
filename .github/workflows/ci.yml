@@ -48,3 +48,49 @@ jobs:
 
       - name: Launcher debug build
         run: cargo build -p zirtola-launcher --locked
+
+  # Linux launcher (AppImage + .deb): tests and an unsigned build, uploaded as workflow artifacts for testers.
+  linux:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install the system libraries Tauri builds against
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf libssl-dev build-essential file
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install npm dependencies
+        run: npm ci
+
+      - name: Rust tests (Linux)
+        run: cargo test --workspace --locked
+
+      - name: Build the AppImage and .deb (unsigned)
+        run: npx tauri build --bundles appimage,deb
+
+      - name: Check the .deb opens zirtola:// links
+        run: |
+          deb=$(ls target/release/bundle/deb/*.deb | head -1)
+          mkdir -p target/debcheck && dpkg-deb -x "$deb" target/debcheck
+          dpkg-deb -f "$deb" Depends
+          grep -H . target/debcheck/usr/share/applications/*.desktop
+          grep -q 'x-scheme-handler/zirtola' target/debcheck/usr/share/applications/*.desktop || { echo "::error::the .deb's .desktop file has no MimeType=x-scheme-handler/zirtola"; exit 1; }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: zirtola-launcher-linux-${{ github.sha }}
+          path: |
+            target/release/bundle/appimage/*.AppImage
+            target/release/bundle/deb/*.deb
+          retention-days: 14

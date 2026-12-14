@@ -164,3 +164,74 @@ jobs:
             target/release/bundle/nsis/*-setup.exe
             target/release/bundle/nsis/*-setup.exe.sig
           retention-days: 30
+
+  # The Linux launcher (AppImage + .deb) of the same version, after the Windows job: its files go to
+  # launcher/<version>/linux/ and release.json gets a `linux` entry. The Windows files, launcher/latest.json and
+  # what the website serves to Windows are not changed (docs/RELEASING.md, "Linux").
+  linux:
+    needs: release
+    if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.build != '')
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    env:
+      RELEASE_TAG: ${{ github.event_name == 'push' && github.ref_name || format('v{0}', inputs.build) }}
+      ZIRTOLA_API_BASE: ${{ vars.ZIRTOLA_API_BASE }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install the system libraries Tauri builds against
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf libssl-dev build-essential file
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install npm dependencies
+        run: npm ci
+
+      - name: Build and sign the AppImage and .deb (updater signatures)
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          version="${RELEASE_TAG#v}"
+          test "$(node -p "require('./package.json').version")" = "$version" || { echo "::error::$RELEASE_TAG does not match package.json"; exit 1; }
+          echo '{"bundle":{"createUpdaterArtifacts":true}}' > target-linux-release.conf.json
+          npx tauri build --bundles appimage,deb --config target-linux-release.conf.json
+          ls -l target/release/bundle/appimage target/release/bundle/deb
+
+      - name: Upload to the bucket (launcher/<version>/linux/; the live pointer is not touched)
+        env:
+          LAUNCHER_BUCKET_ENDPOINT: ${{ secrets.LAUNCHER_BUCKET_ENDPOINT }}
+          LAUNCHER_BUCKET_NAME: ${{ secrets.LAUNCHER_BUCKET_NAME }}
+          LAUNCHER_BUCKET_REGION: ${{ secrets.LAUNCHER_BUCKET_REGION }}
+          LAUNCHER_BUCKET_ACCESS_KEY_ID: ${{ secrets.LAUNCHER_BUCKET_ACCESS_KEY_ID }}
+          LAUNCHER_BUCKET_SECRET_ACCESS_KEY: ${{ secrets.LAUNCHER_BUCKET_SECRET_ACCESS_KEY }}
+          LAUNCHER_BUCKET_PATH_STYLE: ${{ vars.LAUNCHER_BUCKET_PATH_STYLE }}
+        run: |
+          version="${RELEASE_TAG#v}"
+          node scripts/launcher-bucket.mjs upload-linux --version "$version" --dir target/release/bundle
+          {
+            echo "### Linux launcher $version uploaded"
+            echo ""
+            echo "AppImage and .deb are in launcher/$version/linux/ and listed in its release.json."
+            echo "Promote (or promote again) to put them in launcher/latest.json."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: zirtola-launcher-linux-${{ env.RELEASE_TAG }}
+          path: |
+            target/release/bundle/appimage/*.AppImage
+            target/release/bundle/appimage/*.AppImage.sig
+            target/release/bundle/deb/*.deb
+            target/release/bundle/deb/*.deb.sig
+          retention-days: 30
+          if-no-files-found: warn

@@ -140,9 +140,56 @@ Windows (≈ 30 billed minutes); CI on a pull request is about 6–8 minutes of
 Windows (≈ 12–16 billed). Promote runs on Linux (≈ 1 minute). Roughly 50 PR
 pushes and a few releases a month fit in the free minutes.
 
+## Linux launcher
+
+The same version is also built for Linux as an **AppImage** (any distribution; it updates itself) and a **.deb**
+(Debian, Ubuntu, Mint, Pop!_OS). `src-tauri/tauri.linux.conf.json` is merged into `tauri.conf.json` on Linux
+(targets `appimage` + `deb`, deb depends `libwebkit2gtk-4.1-0` and `libgtk-3-0`); nothing in it applies to Windows.
+
+- **CI** (`.github/workflows/ci.yml`, job `linux`, Ubuntu 22.04): `cargo test --workspace --locked`, an unsigned
+  `npx tauri build --bundles appimage,deb`, a check that the .deb's `.desktop` file registers `zirtola://` links,
+  and the AppImage/.deb as workflow artifacts (14 days): that is what a Linux tester installs.
+- **Release** (`.github/workflows/release.yml`, job `linux`): runs after the Windows job, for the same tag or manual
+  build. It signs the updater artifacts with the same `TAURI_SIGNING_PRIVATE_KEY` / `..._PASSWORD` secrets
+  (`createUpdaterArtifacts` is switched on only there) and runs
+  `node scripts/launcher-bucket.mjs upload-linux --version <v> --dir target/release/bundle`, which puts
+  `launcher/<v>/linux/Zirtola.Launcher_<v>_amd64.AppImage(.sig)` and `..._amd64.deb(.sig)` next to the Windows files
+  and adds a `linux` entry to `launcher/<v>/release.json`. The Windows fields, `launcher/latest.json` and the promote
+  step are unchanged: promote as usual (after both jobs are green) and the pointer carries the Linux entry too.
+- **Locally**, with Linux bundles copied to a folder: `node scripts/launcher-bucket.mjs upload --version <v>
+  --linux-artifacts <folder>` (opt-in; without the flag an upload is exactly what it was).
+- Building by hand on Linux: `sudo apt install libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev
+  patchelf libssl-dev build-essential`, then `npm ci && npx tauri build --bundles appimage,deb`.
+
+What the owner sets up once:
+
+1. Nothing new in GitHub: the Linux release job uses the existing `TAURI_SIGNING_PRIVATE_KEY`,
+   `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`, `LAUNCHER_BUCKET_*` secrets and the `ZIRTOLA_API_BASE` variable.
+   (Ubuntu runner minutes count once, not double.)
+2. **Website, launcher update feed** (`retail-store`, `src/app/api/launcher/v1/launcher/update/route.ts`): today it
+   answers with `platforms: { "windows-x86_64": ... }` only. Add, when the pointer's `release.json` has `linux`:
+   `"linux-x86_64": { url: <signed URL of linux.appimage.key>, signature: linux.appimage.signature }` and, when
+   `linux.deb.signature` is present, `"linux-x86_64-deb": { url: <linux.deb.key>, signature: linux.deb.signature }`.
+   The launcher looks for `linux-x86_64-appimage` / `linux-x86_64-deb` first, then `linux-x86_64`. Until then a
+   Linux launcher simply finds no update (it is not shown as an error); a .deb install without a
+   `linux-x86_64-deb` entry is updated by installing the next .deb.
+3. **Website, download page**: offer the AppImage and .deb (`release.json` → `linux`) next to the Windows installer.
+4. **Website, catalogue** (`src/app/api/launcher/v1/catalog/route.ts`): `platforms` is hard-coded `["win64"]`;
+   it should list `linux64` for games that have a live `linux64` build, and the manifest/latest-build routes must
+   serve `?platform=linux64` (they already key builds by `manifest.platform`).
+5. A Linux tester (Ubuntu 22.04+ or SteamOS desktop mode) for the first build: install the CI artifact, sign in
+   (browser opens via `xdg-open`), check that `zirtola://` links from the website reach the launcher, install,
+   verify, play and uninstall a `linux64` build.
+
+Where the Linux launcher keeps its own things: data (settings, installs list, playtime queue)
+`~/.local/share/com.zirtola.launcher/`, the start-up log `~/.local/share/Zirtola Launcher/logs/startup.log`, the
+refresh token in the Secret Service (GNOME Keyring / KWallet) or, when none is running (Steam Deck game mode,
+minimal window managers), `~/.config/Zirtola/launcher/credentials.json` (mode 0600).
+
 ## Publishing a game build
 
-1. Package the game in Unreal (Shipping, Win64) into a folder.
+1. Package the game in Unreal (Shipping, Win64; for Linux players also Linux, published as its own build with
+   `--platform linux64` and `--exe GranitePit.sh`, see GAME_INTEGRATION.md "Linux builds") into a folder.
 2. Chunk, hash and sign it:
    ```powershell
    cargo run -p zirtola-publish --release -- build `

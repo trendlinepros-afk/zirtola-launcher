@@ -202,3 +202,41 @@ Content-Type: multipart/form-data
 
 `FHttpModule` can send this with a hand-built multipart body; keep the zip under
 48 MB (skip the minidump if it is larger).
+
+## Linux builds
+
+The Linux launcher installs a game's **`linux64`** build line (Windows launchers install `win64`): it asks for
+`/v1/games/{id}/manifest?platform=linux64`, so a Linux build is published as its own build with
+`zirtola-publish build --platform linux64 ...` from the folder UAT staged (`-platform=Linux`).
+
+**Layout and launch.** The manifest's `launch.executable` is the launch script at the build root, e.g.
+`GranitePit.sh`; it starts `GranitePit/Binaries/Linux/GranitePit-Linux-Shipping`. The launcher starts the script
+directly (no shell string) with the same arguments and environment variables as on Windows (the table at the top),
+working directory = the script's folder (the install root), in its own process group so the game keeps running if
+the launcher closes.
+
+**File modes.** The signed manifest has no file-mode field, so the launcher sets `0755` itself after every install,
+update and verify, and again right before each launch, on: the launch executable, every `*.sh`, and every file under
+any `Binaries/Linux/` folder (also `Engine/Binaries/ThirdParty/<lib>/Linux/...`: the game's ELF and its `.so`
+libraries). Nothing else needs to be in the manifest.
+
+**Where things are on Linux** (Unreal reads `$HOME` only here, not `$XDG_CONFIG_HOME`):
+
+| | Windows | Linux |
+| --- | --- | --- |
+| Saved folder | `%LOCALAPPDATA%\<Project>\Saved` | `~/.config/Epic/<Project>/Saved` |
+| Crash folders | `...\Saved\Crashes\UECC-Windows-*` | `~/.config/Epic/<Project>/Saved/Crashes/` |
+| Game log | `...\Saved\Logs\<Project>.log` | `~/.config/Epic/<Project>/Saved/Logs/<Project>.log` |
+| Language shared with the launcher | `%LOCALAPPDATA%\Zirtola\settings\language.json` | `$XDG_CONFIG_HOME/Zirtola/settings/language.json` (default `~/.config/...`) |
+| Default install folder | `C:\Zirtola Games\<Game>` | `$XDG_DATA_HOME/ZirtolaGames/<Game>` (default `~/.local/share/...`) |
+
+The catalogue's save location stays written the Windows way (`%LOCALAPPDATA%\GranitePit\Saved`): on Linux the
+launcher reads `%LOCALAPPDATA%` and `%APPDATA%` as `~/.config/Epic` and `%USERPROFILE%` as `$HOME`, with the same
+"at least two folders deep, no `..`" checks before it deletes anything.
+
+**Exit codes.** A game ended by a signal (a segfault, say) is reported as `128 + signal` (139 for SIGSEGV), like a
+shell does; a crash folder or a non-zero exit without a clean log is offered as a crash report as on Windows.
+
+**Requirements.** The Requirements screen on Linux checks for a Vulkan loader (`libvulkan.so.1`) and at least one
+Vulkan driver, as a warning only (Play is never blocked), and free disk space. The VC++, DirectX and Windows
+version checks are Windows-only.

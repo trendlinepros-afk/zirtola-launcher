@@ -1,7 +1,8 @@
 //! Sign-in: OAuth 2.0 authorization code + PKCE in the system browser with a
 //! loopback redirect (RFC 8252 / RFC 7636). The launcher is a public client:
 //! it holds no client secret. The refresh token lives in Windows Credential
-//! Manager; the access token only in memory.
+//! Manager (on Linux: the Secret Service, or a 0600 file when there is none);
+//! the access token only in memory.
 
 use sha2::{Digest, Sha256};
 use std::time::{Duration, Instant};
@@ -18,13 +19,30 @@ fn keyring_entry(api_base: &str) -> keyring::Result<keyring::Entry> {
 }
 
 pub fn load_refresh_token(api_base: &str) -> Option<String> {
-    keyring_entry(api_base).ok()?.get_password().ok()
+    let stored = keyring_entry(api_base).ok().and_then(|e| e.get_password().ok());
+    #[cfg(target_os = "linux")]
+    let stored = stored.or_else(|| file_store::get(api_base));
+    stored
 }
 
 pub fn store_refresh_token(api_base: &str, token: &str) {
-    if let Ok(e) = keyring_entry(api_base) {
-        if let Err(err) = e.set_password(token) {
+    match keyring_entry(api_base).and_then(|e| e.set_password(token)) {
+        Ok(()) => {
+            #[cfg(target_os = "linux")]
+            file_store::remove(api_base);
+        }
+        Err(err) => {
+            #[cfg(not(target_os = "linux"))]
             log::warn!("could not store refresh token: {err}");
+            // Linux without a Secret Service (Steam Deck game mode, minimal window managers): a file only this
+            // user can read.
+            #[cfg(target_os = "linux")]
+            {
+                log::info!("no Secret Service ({err}): keeping the refresh token in a private file");
+                if let Err(e) = file_store::put(api_base, token) {
+                    log::warn!("could not store refresh token: {err}; file: {e}");
+                }
+            }
         }
     }
 }
@@ -32,6 +50,75 @@ pub fn store_refresh_token(api_base: &str, token: &str) {
 pub fn clear_refresh_token(api_base: &str) {
     if let Ok(e) = keyring_entry(api_base) {
         let _ = e.delete_credential();
+    }
+    #[cfg(target_os = "linux")]
+    file_store::remove(api_base);
+}
+
+/// Linux fallback when no Secret Service answers: `$XDG_CONFIG_HOME/Zirtola/launcher/credentials.json`
+/// (`{"refresh-token@<api base>": "<token>"}`), folder 0700, file 0600, replaced atomically.
+#[cfg(target_os = "linux")]
+mod file_store {
+    use std::collections::BTreeMap;
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+    use std::path::PathBuf;
+
+    fn path() -> Option<PathBuf> {
+        Some(crate::paths::shared_config()?.join("Zirtola").join("launcher").join("credentials.json"))
+    }
+
+    fn key(api_base: &str) -> String {
+        format!("refresh-token@{api_base}")
+    }
+
+    fn read_all() -> BTreeMap<String, String> {
+        path()
+            .and_then(|p| std::fs::read(p).ok())
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default()
+    }
+
+    fn write_all(all: &BTreeMap<String, String>) -> std::io::Result<()> {
+        let p = path().ok_or_else(|| std::io::Error::other("HOME is not set"))?;
+        let dir = p.parent().ok_or_else(|| std::io::Error::other("no folder"))?;
+        if all.is_empty() {
+            return match std::fs::remove_file(&p) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+                _ => Ok(()),
+            };
+        }
+        std::fs::create_dir_all(dir)?;
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
+        let tmp = dir.join(format!("credentials.json.{}.tmp", std::process::id()));
+        {
+            use std::io::Write;
+            let mut f = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&tmp)?;
+            f.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+            f.write_all(&serde_json::to_vec(all).map_err(std::io::Error::other)?)?;
+            f.sync_all()?;
+        }
+        std::fs::rename(&tmp, &p).inspect_err(|_| {
+            let _ = std::fs::remove_file(&tmp);
+        })
+    }
+
+    pub fn get(api_base: &str) -> Option<String> {
+        read_all().remove(&key(api_base)).filter(|t| !t.is_empty())
+    }
+
+    pub fn put(api_base: &str, token: &str) -> std::io::Result<()> {
+        let mut all = read_all();
+        all.insert(key(api_base), token.to_string());
+        write_all(&all)
+    }
+
+    pub fn remove(api_base: &str) {
+        let mut all = read_all();
+        if all.remove(&key(api_base)).is_some() {
+            if let Err(e) = write_all(&all) {
+                log::warn!("could not update the credentials file: {e}");
+            }
+        }
     }
 }
 

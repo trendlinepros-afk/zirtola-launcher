@@ -79,6 +79,7 @@ pub fn read_bootstrap(_exe: &Path) -> Option<Bootstrap> {
 }
 
 /// A NUL-terminated UTF-16LE string from resource bytes.
+#[cfg_attr(not(windows), allow(dead_code))]
 fn utf16z(bytes: &[u8]) -> String {
     let units: Vec<u16> = bytes
         .chunks_exact(2)

@@ -8,6 +8,7 @@ mod durable;
 mod hardware;
 mod jobs;
 mod language;
+mod paths;
 mod playtime;
 mod prereqs;
 mod reports;
@@ -72,6 +73,16 @@ pub fn run() {
                 e
             })?;
             app.manage(st);
+            // Linux AppImage: zirtola:// links need a handler entry in ~/.local/share/applications (the .deb ships
+            // its own .desktop file with the MimeType). Rewritten each start, so a moved AppImage still opens links.
+            #[cfg(target_os = "linux")]
+            if app.env().appimage.is_some() {
+                use tauri_plugin_deep_link::DeepLinkExt;
+                match app.deep_link().register_all() {
+                    Ok(()) => startup::note("zirtola:// links registered for this AppImage"),
+                    Err(e) => startup::note(format!("could not register zirtola:// links: {e}")),
+                }
+            }
             // The window is made here, not from the config, so a WebView2 that won't start gets retried
             // (fresh profile folder, then without the GPU) instead of closing the launcher.
             if let Err(e) = startup::create_main_window(app) {

@@ -49,9 +49,9 @@ pub fn normalize(raw: &str) -> Option<&'static str> {
 }
 
 /// `%LOCALAPPDATA%\Zirtola\settings\language.json` (LOCALAPPDATA from the environment, so a test profile can point it
-/// elsewhere).
+/// elsewhere); on Linux `$XDG_CONFIG_HOME/Zirtola/settings/language.json` (default `~/.config/...`, paths.rs).
 pub fn file_path() -> Option<PathBuf> {
-    let base = std::env::var_os("LOCALAPPDATA").map(PathBuf::from)?;
+    let base = crate::paths::shared_config()?;
     Some(base.join("Zirtola").join("settings").join("language.json"))
 }
 

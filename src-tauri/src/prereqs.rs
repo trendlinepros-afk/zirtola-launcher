@@ -13,6 +13,11 @@
 //! Testing (debug builds only; compiled out of release builds): ZIRTOLA_PREREQ_SIMULATE=vcredist,gpu,disk,windows
 //! reports those as missing; ZIRTOLA_PREREQ_SIMULATE_FAIL=vcredist makes the
 //! first simulated install fail. Simulated installs never run anything.
+//!
+//! Linux: none of the Windows items apply. The list is a Vulkan check (the system's Vulkan loader and at least one
+//! Vulkan driver), shown as advice and never blocking Play, and free disk space.
+// (the Windows items are compiled on Linux but not used there)
+#![cfg_attr(not(windows), allow(dead_code))]
 
 use crate::state::{CmdError, Msg};
 use serde::Serialize;
@@ -101,7 +106,108 @@ pub struct CheckInput {
 }
 
 pub fn check(input: &CheckInput) -> Vec<Item> {
-    vec![windows_item(), vcredist_item(input), gpu_item(), disk_item(input)]
+    #[cfg(windows)]
+    {
+        vec![windows_item(), vcredist_item(input), gpu_item(), disk_item(input)]
+    }
+    #[cfg(not(windows))]
+    {
+        vec![vulkan_item(), disk_item(input)]
+    }
+}
+
+/// Linux: the Vulkan loader (`libvulkan.so.1`) and the drivers it would find (ICD files). Never required: a
+/// missing one is a warning on the Requirements screen, and Play stays available.
+#[cfg(not(windows))]
+fn vulkan_item() -> Item {
+    let (loader, drivers) = if simulated_missing("vulkan") { (false, Vec::new()) } else { (vulkan_loader(), vulkan_drivers()) };
+    let ok = loader && !drivers.is_empty();
+    let (found, found_msg) = if !loader {
+        ("No Vulkan loader (libvulkan.so.1) found".to_string(), Msg::new("rq.vulkan.noLoader"))
+    } else if drivers.is_empty() {
+        ("Vulkan loader found, but no Vulkan driver".to_string(), Msg::new("rq.vulkan.noDriver"))
+    } else {
+        let list = drivers.join(", ");
+        (format!("Vulkan drivers: {list}"), Msg::new("rq.vulkan.found").var("drivers", list))
+    };
+    let advice = "Install your system's Vulkan packages (for example libvulkan1 and mesa-vulkan-drivers, or the NVIDIA driver), then restart the launcher. The game may not start without them.";
+    Item {
+        id: "vulkan",
+        name: "Vulkan graphics driver".into(),
+        description: "On Linux the game draws with Vulkan.".into(),
+        status: if ok { "ok" } else { "unsupported" },
+        found,
+        required: false,
+        fixable: false,
+        size_bytes: None,
+        source: None,
+        advice: (!ok).then(|| advice.into()),
+        advice_url: None,
+        manual_url: None,
+        name_msg: Msg::new("rq.vulkan.name"),
+        description_msg: Msg::new("rq.vulkan.description"),
+        found_msg: vec![found_msg],
+        source_msg: None,
+        advice_msg: (!ok).then(|| Msg::new("rq.vulkan.advice")),
+    }
+}
+
+/// `libvulkan.so.1` in the dynamic linker's cache or the usual library folders (or LD_LIBRARY_PATH).
+#[cfg(not(windows))]
+fn vulkan_loader() -> bool {
+    const NAME: &str = "libvulkan.so.1";
+    if std::fs::read("/etc/ld.so.cache").is_ok_and(|c| c.windows(NAME.len()).any(|w| w == NAME.as_bytes())) {
+        return true;
+    }
+    let mut dirs: Vec<PathBuf> = std::env::var("LD_LIBRARY_PATH")
+        .unwrap_or_default()
+        .split(':')
+        .filter(|d| !d.is_empty())
+        .map(PathBuf::from)
+        .collect();
+    for d in ["/usr/lib/x86_64-linux-gnu", "/usr/lib64", "/usr/lib", "/lib/x86_64-linux-gnu", "/lib64", "/lib", "/usr/local/lib"] {
+        dirs.push(PathBuf::from(d));
+    }
+    dirs.iter().any(|d| d.join(NAME).exists())
+}
+
+/// Vulkan driver manifests (ICD files) where the loader looks for them, by name without `_icd.*.json`
+/// (`nvidia`, `radeon`, `intel`, `lvp` for the software one).
+#[cfg(not(windows))]
+fn vulkan_drivers() -> Vec<String> {
+    if let Ok(v) = std::env::var("VK_ICD_FILENAMES").or_else(|_| std::env::var("VK_DRIVER_FILES")) {
+        return v.split(':').filter(|f| Path::new(f).is_file()).map(icd_name).collect();
+    }
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    let data_dirs = std::env::var("XDG_DATA_DIRS").unwrap_or_else(|_| "/usr/local/share:/usr/share".into());
+    let config_dirs = std::env::var("XDG_CONFIG_DIRS").unwrap_or_else(|_| "/etc/xdg".into());
+    let configs = crate::paths::shared_config().into_iter().chain(config_dirs.split(':').map(PathBuf::from)).chain([PathBuf::from("/etc")]);
+    let datas = crate::paths::local_data().into_iter().chain(data_dirs.split(':').map(PathBuf::from));
+    for base in configs.chain(datas) {
+        dirs.push(base.join("vulkan").join("icd.d"));
+    }
+    let mut out: Vec<String> = Vec::new();
+    for d in dirs {
+        let Ok(rd) = std::fs::read_dir(&d) else { continue };
+        for e in rd.flatten() {
+            let name = e.file_name().to_string_lossy().to_string();
+            if name.ends_with(".json") {
+                let n = icd_name(&name);
+                if !out.contains(&n) {
+                    out.push(n);
+                }
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+#[cfg(any(not(windows), test))]
+fn icd_name(file: &str) -> String {
+    let base = Path::new(file).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    let stem = base.trim_end_matches(".json");
+    stem.split("_icd").next().unwrap_or(stem).to_string()
 }
 
 fn windows_item() -> Item {
@@ -378,13 +484,20 @@ fn dx12_gpus() -> Vec<GpuInfo> {
     Vec::new()
 }
 
+/// The disk advice's key: the Windows one names Windows' Storage settings.
+const DISK_ADVICE: &str = if cfg!(windows) { "rq.disk.advice" } else { "rq.disk.adviceLinux" };
+
 fn disk_item(input: &CheckInput) -> Item {
     let free = zirtola_core::install::available_space(&input.install_dir).unwrap_or(0);
     let free = if simulated_missing("disk") { input.need_bytes / 4 } else { free };
     let need = input.need_bytes + input.need_bytes / 10;
     let ok = free >= need;
     let gb = |b: u64| format!("{:.1} GB", b as f64 / 1e9);
+    // (Windows: the drive letter; Linux: the nearest existing folder of the install path)
+    #[cfg(windows)]
     let drive = input.install_dir.components().next().map(|c| c.as_os_str().to_string_lossy().to_string()).unwrap_or_default();
+    #[cfg(not(windows))]
+    let drive = input.install_dir.ancestors().find(|p| p.exists()).unwrap_or(Path::new("/")).display().to_string();
     let short = need.saturating_sub(free);
     Item {
         id: "disk",
@@ -396,14 +509,14 @@ fn disk_item(input: &CheckInput) -> Item {
         fixable: false,
         size_bytes: None,
         source: None,
-        advice: (!ok).then(|| format!("Free up at least {} on {} (Settings → System → Storage), or install to another drive.", gb(short), drive)),
-        advice_url: (!ok).then(|| "https://support.microsoft.com/windows/free-up-drive-space-in-windows-85529ccb-c365-490d-b548-831022bc9b32".into()),
+        advice: (!ok).then(|| if cfg!(windows) { format!("Free up at least {} on {} (Settings → System → Storage), or install to another drive.", gb(short), drive) } else { format!("Free up at least {} on {}, or install to another drive.", gb(short), drive) }),
+        advice_url: (!ok && cfg!(windows)).then(|| "https://support.microsoft.com/windows/free-up-drive-space-in-windows-85529ccb-c365-490d-b548-831022bc9b32".into()),
         manual_url: None,
         name_msg: Msg::new("rq.disk.name"),
         description_msg: if input.need_bytes > 0 { Msg::new("rq.disk.descriptionSize").bytes("size", input.need_bytes) } else { Msg::new("rq.disk.description") },
         found_msg: vec![Msg::new("rq.disk.found").bytes("size", free).var("drive", &drive)],
         source_msg: None,
-        advice_msg: (!ok).then(|| Msg::new("rq.disk.advice").bytes("size", short).var("drive", &drive)),
+        advice_msg: (!ok).then(|| Msg::new(DISK_ADVICE).bytes("size", short).var("drive", &drive)),
     }
 }
 
@@ -442,7 +555,7 @@ pub async fn install(
     emit: impl Fn(Progress) + Send + Sync,
 ) -> Result<(), CmdError> {
     match id {
-        "vcredist" => {}
+        "vcredist" if cfg!(windows) => {}
         _ => return Err(failed(format!("{id} can't be installed from the launcher."), None)),
     }
     let send = |phase: &'static str, done: u64, total: u64, n: Note| {
@@ -597,7 +710,11 @@ mod tests {
     fn real_checks_run_and_describe_this_pc() {
         let dir = std::env::temp_dir();
         let items = check(&CheckInput { need_bytes: 1_000_000, install_dir: dir, game_root: None });
+        #[cfg(windows)]
         assert_eq!(items.iter().map(|i| i.id).collect::<Vec<_>>(), ["windows", "vcredist", "gpu", "disk"]);
+        #[cfg(not(windows))]
+        assert_eq!(items.iter().map(|i| i.id).collect::<Vec<_>>(), ["vulkan", "disk"]);
+        assert!(items.iter().filter(|i| i.id == "vulkan").all(|i| !i.required), "Vulkan never blocks Play");
         for i in &items {
             assert!(["ok", "missing", "unsupported"].contains(&i.status));
             assert!(!i.found.is_empty(), "{} has no 'found' line", i.id);
@@ -631,7 +748,7 @@ mod tests {
             // a disk that can't hold it: the advice names the shortfall
             let disk = items.iter().find(|i| i.id == "disk").unwrap();
             if need_bytes == u64::MAX / 4 {
-                assert!(disk.advice_msg.as_ref().is_some_and(|m| m.key == "rq.disk.advice"));
+                assert!(disk.advice_msg.as_ref().is_some_and(|m| m.key == DISK_ADVICE));
             }
         }
     }
@@ -676,6 +793,22 @@ mod tests {
         ] {
             assert_says(&m, text);
         }
+    }
+
+    /// The Vulkan line's texts (any PC shows only one of them) and the driver names.
+    #[test]
+    fn vulkan_texts_carry_keys() {
+        use crate::state::msg_test::assert_says;
+        assert_says(&Msg::new("rq.vulkan.name"), "Vulkan graphics driver");
+        assert_says(&Msg::new("rq.vulkan.description"), "On Linux the game draws with Vulkan.");
+        assert_says(&Msg::new("rq.vulkan.found").var("drivers", "nvidia, lvp"), "Vulkan drivers: nvidia, lvp");
+        assert_says(&Msg::new("rq.vulkan.noLoader"), "No Vulkan loader (libvulkan.so.1) found");
+        assert_says(&Msg::new("rq.vulkan.noDriver"), "Vulkan loader found, but no Vulkan driver");
+        assert_says(&Msg::new("rq.vulkan.advice"), "Install your system's Vulkan packages (for example libvulkan1 and mesa-vulkan-drivers, or the NVIDIA driver), then restart the launcher. The game may not start without them.");
+        assert_says(&Msg::new("rq.disk.adviceLinux").var("size", "2.0 GB").var("drive", "/home"), "Free up at least 2.0 GB on /home, or install to another drive.");
+        assert_eq!(icd_name("/usr/share/vulkan/icd.d/radeon_icd.x86_64.json"), "radeon");
+        assert_eq!(icd_name("nvidia_icd.json"), "nvidia");
+        assert_eq!(icd_name("lvp_icd.x86_64.json"), "lvp");
     }
 
     #[test]

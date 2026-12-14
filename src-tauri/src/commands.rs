@@ -634,6 +634,16 @@ async fn launch_refused(
     exe: &std::path::Path,
     e: std::io::Error,
 ) -> CmdError {
+    // Linux: the system's own error (a missing file or permission, a library the game can't load) says it; the
+    // Windows advice below (antivirus, Smart App Control) doesn't apply.
+    #[cfg(not(windows))]
+    {
+        let _ = (app, state, m, title);
+        log::warn!("game did not start: {} ({e})", exe.display());
+        crate::startup::note(format!("game did not start: {} ({e})", exe.display()));
+        return CmdError::new("launch_failed", format!("The game couldn't start: {e}")).with_msg(Msg::new("err.couldntStart").var("error", e));
+    }
+    #[cfg_attr(not(windows), allow(unreachable_code))]
     let Some(code) = e.raw_os_error() else {
         return CmdError::new("launch_failed", format!("The game couldn't start: {e}")).with_msg(Msg::new("err.couldntStart").var("error", e));
     };
@@ -972,6 +982,18 @@ pub async fn check_launcher_update(app: AppHandle, state: State<'_, AppState>) -
             mandatory_reason: u.raw_json.get("mandatory_reason").and_then(|v| v.as_str()).map(str::to_string).filter(|s| !s.is_empty()),
         })),
         Ok(None) => Ok(None),
+        // Linux: until the website lists a Linux build of the launcher there is nothing for this system (and a .deb
+        // install without a `linux-x86_64-deb` entry is updated with the next .deb): not an error for the player.
+        #[cfg(target_os = "linux")]
+        Err(tauri_plugin_updater::Error::TargetNotFound(t)) => {
+            log::info!("no launcher update for {t} on the website");
+            Ok(None)
+        }
+        #[cfg(target_os = "linux")]
+        Err(tauri_plugin_updater::Error::TargetsNotFound(t)) => {
+            log::info!("no launcher update for {t:?} on the website");
+            Ok(None)
+        }
         Err(e) => Err(CmdError::new("updater", e.to_string())),
     }
 }
@@ -1044,16 +1066,27 @@ pub async fn install_launcher_update(app: AppHandle, state: State<'_, AppState>,
         .await
         .map_err(|e| CmdError::new("updater", e.to_string()))?;
     crate::startup::note(format!("launcher update {}: downloaded and verified ({} bytes)", update.version, bytes.len()));
-    if bytes.starts_with(b"PK") {
-        // (a zipped bundle: the updater plugin unpacks and runs it, then exits the old way)
+    // Linux: the updater plugin replaces the AppImage in place (or installs the .deb with the system's permission
+    // prompt), then the launcher starts again.
+    #[cfg(target_os = "linux")]
+    {
         update.install(&bytes).map_err(|e| CmdError::new("updater", e.to_string()))?;
+        crate::startup::note(format!("launcher update {}: installed, restarting", update.version));
         app.restart();
     }
-    let setup = std::env::temp_dir().join(format!("zirtola-launcher-{}-setup.exe", update.version));
-    std::fs::write(&setup, &bytes).map_err(|e| CmdError::new("updater", format!("saving the update: {e}")))?;
-    let _ = std::fs::write(state.data_dir.join(UPDATE_ATTEMPT_FILE), format!("{}\t{}", update.version, unix_now()));
-    crate::selfupdate::run_setup_and_quit(&app, &setup).map_err(|e| CmdError::new("updater", e))?;
-    Ok(())
+    #[cfg(not(target_os = "linux"))]
+    {
+        if bytes.starts_with(b"PK") {
+            // (a zipped bundle: the updater plugin unpacks and runs it, then exits the old way)
+            update.install(&bytes).map_err(|e| CmdError::new("updater", e.to_string()))?;
+            app.restart();
+        }
+        let setup = std::env::temp_dir().join(format!("zirtola-launcher-{}-setup.exe", update.version));
+        std::fs::write(&setup, &bytes).map_err(|e| CmdError::new("updater", format!("saving the update: {e}")))?;
+        let _ = std::fs::write(state.data_dir.join(UPDATE_ATTEMPT_FILE), format!("{}\t{}", update.version, unix_now()));
+        crate::selfupdate::run_setup_and_quit(&app, &setup).map_err(|e| CmdError::new("updater", e))?;
+        Ok(())
+    }
 }
 
 pub fn cancel_all_jobs(app: &AppHandle) -> bool {

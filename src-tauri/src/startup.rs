@@ -3,6 +3,12 @@
 //!
 //! The log is `%LOCALAPPDATA%\Zirtola Launcher\logs\startup.log` (kept under 200 KB). It is written with plain file
 //! appends before anything else in the launcher exists, so it works when Tauri or the WebView doesn't.
+//!
+//! On Linux the log is `~/.local/share/Zirtola Launcher/logs/startup.log` ($XDG_DATA_HOME), the window is drawn by
+//! the system's WebKitGTK (none of the WebView2 runtime handling below applies), and the error box is `zenity` or
+//! `kdialog` when one is installed.
+// (the WebView2 helpers are Windows-only)
+#![cfg_attr(not(windows), allow(dead_code))]
 
 use std::io::Write;
 use std::path::PathBuf;
@@ -28,9 +34,8 @@ pub fn dev_data_root() -> Option<PathBuf> {
 }
 
 pub fn log_path() -> PathBuf {
-    let base = std::env::var_os("LOCALAPPDATA")
-        .map(PathBuf::from)
-        .unwrap_or_else(std::env::temp_dir);
+    // (%LOCALAPPDATA% on Windows, $XDG_DATA_HOME, i.e. ~/.local/share, on Linux)
+    let base = crate::paths::local_data().unwrap_or_else(std::env::temp_dir);
     base.join("Zirtola Launcher").join("logs").join("startup.log")
 }
 
@@ -67,7 +72,19 @@ pub fn error_box(text: &str) {
         }
     }
     #[cfg(not(windows))]
-    eprintln!("{text}");
+    {
+        eprintln!("{text}");
+        // (a desktop without zenity or kdialog only gets the log and stderr)
+        let shown = std::process::Command::new("zenity")
+            .args(["--error", "--no-markup", "--title=Zirtola Launcher", "--text"])
+            .arg(text)
+            .status()
+            .map(|s| s.code().is_some())
+            .unwrap_or(false);
+        if !shown {
+            let _ = std::process::Command::new("kdialog").args(["--title", "Zirtola Launcher", "--error"]).arg(text).status();
+        }
+    }
 }
 
 fn log_hint() -> String {
@@ -156,8 +173,19 @@ fn webview_label() -> String {
     }
 }
 
+/// Linux: the window is drawn by the system's WebKitGTK, a package the launcher depends on (nothing to choose).
+#[cfg(not(windows))]
+fn choose_webview() -> bool {
+    match tauri::webview_version() {
+        Ok(v) => note(format!("WebKitGTK {v}")),
+        Err(e) => note(format!("WebKitGTK version not known: {e}")),
+    }
+    true
+}
+
 /// Prefer the fixed runtime shipped with the launcher; fall back to the system's. If neither starts, say so in a
 /// message box (and the log) and return false.
+#[cfg(windows)]
 fn choose_webview() -> bool {
     let mut chosen: Option<PathBuf> = None;
     let mut fixed_err = String::new();
@@ -225,6 +253,18 @@ pub fn ui_alive() {
 pub fn watch_ui() {
     std::thread::spawn(|| {
         std::thread::sleep(std::time::Duration::from_secs(25));
+        #[cfg(not(windows))]
+        if !UI_ALIVE.load(Ordering::SeqCst) {
+            note("interface did NOT start within 25 s (WebKitGTK not rendering)");
+            error_box(&format!(
+                "The Zirtola Launcher's window did not come up.\n\n\
+                 This is usually the system's WebKitGTK (package libwebkit2gtk-4.1) or the graphics driver. \
+                 Update your system, then start the launcher again. If the window stays blank, try starting it with \
+                 WEBKIT_DISABLE_DMABUF_RENDERER=1 set.{}",
+                log_hint()
+            ));
+            return;
+        }
         if !UI_ALIVE.load(Ordering::SeqCst) {
             note("interface did NOT start within 25 s (WebView2 not rendering: damaged runtime, graphics driver, or blocked by security software)");
             error_box(&format!(
@@ -248,6 +288,31 @@ const BASE_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenPro
 /// WebView2 used (a profile written by a newer browser version can't be opened by an older one). If the fixed
 /// runtime can't make a window at all, the system's WebView2 gets the same tries.
 pub fn create_main_window(app: &tauri::App) -> Result<(), String> {
+    #[cfg(not(windows))]
+    {
+        // Linux: one try with the system's WebKitGTK (its data stays in the default folder, or the dev folder).
+        let cfg = app
+            .config()
+            .app
+            .windows
+            .iter()
+            .find(|w| w.label == "main")
+            .cloned()
+            .ok_or_else(|| "no main window in the config".to_string())?;
+        let mut b = tauri::WebviewWindowBuilder::from_config(app, &cfg).map_err(|e| e.to_string())?;
+        if let Some(root) = dev_data_root() {
+            b = b.data_directory(root.join("local").join("webkit"));
+        }
+        b.build().map_err(|e| e.to_string())?;
+        note("window created (WebKitGTK)");
+        return Ok(());
+    }
+    #[cfg(windows)]
+    create_main_window_windows(app)
+}
+
+#[cfg(windows)]
+fn create_main_window_windows(app: &tauri::App) -> Result<(), String> {
     let fixed = WEBVIEW.get().cloned().flatten();
     apply_webview_env(fixed.as_deref());
     note(format!("making the window with the WebView2 {}", webview_label()));
@@ -485,42 +550,54 @@ pub fn webview_block(version: &str) -> Option<String> {
 /// Every window try failed: say what to do in plain steps.
 pub fn failed_webview(err: &str) {
     note(format!("FAILED creating its window after every try: {err}"));
-    let block = tauri::webview_version().ok().and_then(|v| webview_block(&v));
-    if let Some(b) = block {
+    #[cfg(not(windows))]
+    {
         error_box(&format!(
-            "The Zirtola Launcher can't open because Microsoft Edge WebView2 is blocked on this PC.\n\n\
-             Found: {b}.\n\n\
-             This usually comes from a tool used to disable or \"debloat\" Microsoft Edge. You don't have to use Edge \
-             as your browser, but the launcher's window is drawn by WebView2 (as in many other apps), so it must be allowed to run.\n\n\
-             To fix it:\n\
-             1. In the tool you used to disable Edge, re-enable Edge / WebView2 (or undo its Edge changes).\n\
-             2. Reinstall the WebView2 Runtime: https://developer.microsoft.com/microsoft-edge/webview2/ (Evergreen Standalone Installer, x64).\n\
-             3. Start the launcher again.{}",
+            "The Zirtola Launcher's window could not start.\n\n\
+             It is drawn by the system's WebKitGTK: make sure the package libwebkit2gtk-4.1 is installed and your \
+             system is up to date, then start the launcher again.\n\nDetails: {err}{}",
             log_hint()
         ));
-        return;
     }
-    error_box(&format!(
-        "The Zirtola Launcher's window could not start, because Windows wouldn't start Microsoft Edge WebView2 for it.\n\n\
-         Please try, in order:\n\
-         1. Restart the PC (this clears a stuck WebView2), then open the launcher normally (not \"Run as administrator\").\n\
-         2. Windows Settings > Apps > Installed apps > Microsoft Edge WebView2 Runtime > Modify > Repair, or run the \
-         WebView2 \"Evergreen Standalone Installer\" (x64, from https://developer.microsoft.com/microsoft-edge/webview2/) \
-         with right-click > Run as administrator.\n\
-         3. If you use antivirus other than Windows Security, allow zirtola-launcher.exe and msedgewebview2.exe.\n\
-         4. Close overlay, audio-enhancer or RGB programs for a moment and try again{}.\n\n\
-         Details: {err}{}",
-        {
-            let inj = injectors();
-            if inj.is_empty() {
-                String::new()
-            } else {
-                let more = if inj.len() > 5 { format!(" and {} more", inj.len() - 5) } else { String::new() };
-                format!(" (running now: {}{more})", inj[..inj.len().min(5)].join(", "))
-            }
-        },
-        log_hint()
-    ));
+    #[cfg(windows)]
+    {
+        let block = tauri::webview_version().ok().and_then(|v| webview_block(&v));
+        if let Some(b) = block {
+            error_box(&format!(
+                "The Zirtola Launcher can't open because Microsoft Edge WebView2 is blocked on this PC.\n\n\
+                 Found: {b}.\n\n\
+                 This usually comes from a tool used to disable or \"debloat\" Microsoft Edge. You don't have to use Edge \
+                 as your browser, but the launcher's window is drawn by WebView2 (as in many other apps), so it must be allowed to run.\n\n\
+                 To fix it:\n\
+                 1. In the tool you used to disable Edge, re-enable Edge / WebView2 (or undo its Edge changes).\n\
+                 2. Reinstall the WebView2 Runtime: https://developer.microsoft.com/microsoft-edge/webview2/ (Evergreen Standalone Installer, x64).\n\
+                 3. Start the launcher again.{}",
+                log_hint()
+            ));
+            return;
+        }
+        error_box(&format!(
+            "The Zirtola Launcher's window could not start, because Windows wouldn't start Microsoft Edge WebView2 for it.\n\n\
+             Please try, in order:\n\
+             1. Restart the PC (this clears a stuck WebView2), then open the launcher normally (not \"Run as administrator\").\n\
+             2. Windows Settings > Apps > Installed apps > Microsoft Edge WebView2 Runtime > Modify > Repair, or run the \
+             WebView2 \"Evergreen Standalone Installer\" (x64, from https://developer.microsoft.com/microsoft-edge/webview2/) \
+             with right-click > Run as administrator.\n\
+             3. If you use antivirus other than Windows Security, allow zirtola-launcher.exe and msedgewebview2.exe.\n\
+             4. Close overlay, audio-enhancer or RGB programs for a moment and try again{}.\n\n\
+             Details: {err}{}",
+            {
+                let inj = injectors();
+                if inj.is_empty() {
+                    String::new()
+                } else {
+                    let more = if inj.len() > 5 { format!(" and {} more", inj.len() - 5) } else { String::new() };
+                    format!(" (running now: {}{more})", inj[..inj.len().min(5)].join(", "))
+                }
+            },
+            log_hint()
+        ));
+    }
 }
 
 /// `run()` returned an error instead of a window.

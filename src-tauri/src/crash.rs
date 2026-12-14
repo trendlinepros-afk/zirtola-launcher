@@ -77,7 +77,7 @@ fn project_names(m: &Manifest) -> Vec<String> {
 /// Folders where this game's crash folders can appear.
 pub fn crash_roots(install_root: &Path, m: &Manifest) -> Vec<PathBuf> {
     let mut roots = Vec::new();
-    let local = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
+    let local = crate::paths::unreal_user_dir();
     for name in project_names(m) {
         if let Some(l) = &local {
             roots.push(l.join(&name).join("Saved").join("Crashes"));
@@ -91,7 +91,7 @@ pub fn crash_roots(install_root: &Path, m: &Manifest) -> Vec<PathBuf> {
 /// The game's own log (`%LOCALAPPDATA%\<Project>\Saved\Logs\<Project>.log`) if it was written since `since`:
 /// what a report for a bad exit with no crash folder can carry.
 pub fn game_log_since(install_root: &Path, m: &Manifest, since: SystemTime) -> Option<PathBuf> {
-    let local = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
+    let local = crate::paths::unreal_user_dir();
     let mut found: Option<(PathBuf, SystemTime)> = None;
     for name in project_names(m) {
         let mut dirs = vec![install_root.join(&name).join("Saved").join("Logs")];

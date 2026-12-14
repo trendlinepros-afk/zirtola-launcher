@@ -88,9 +88,9 @@ impl Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        let drive = std::env::var("SystemDrive").unwrap_or_else(|_| "C:".into());
         Settings {
-            library_dir: PathBuf::from(format!("{drive}\\Zirtola Games")),
+            // C:\Zirtola Games on Windows, ~/.local/share/ZirtolaGames on Linux (paths.rs)
+            library_dir: crate::paths::default_library(),
             parallel_downloads: DEFAULT_PARALLEL_DOWNLOADS,
             settings_version: SETTINGS_VERSION,
             // Updates are offered with their changelog (Update now / Later)

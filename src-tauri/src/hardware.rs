@@ -74,6 +74,7 @@ impl HardwareReport {
     }
 }
 
+#[cfg(windows)]
 fn reg_str(key: &winreg::RegKey, name: &str) -> String {
     key.get_value::<String, _>(name)
         .unwrap_or_default()
@@ -81,6 +82,7 @@ fn reg_str(key: &winreg::RegKey, name: &str) -> String {
         .to_string()
 }
 
+#[cfg(windows)]
 fn os_info() -> Os {
     use winreg::enums::HKEY_LOCAL_MACHINE;
     let hklm = winreg::RegKey::predef(HKEY_LOCAL_MACHINE);
@@ -109,6 +111,7 @@ fn os_info() -> Os {
     }
 }
 
+#[cfg(windows)]
 fn cpu_info() -> Cpu {
     use winreg::enums::HKEY_LOCAL_MACHINE;
     let model = winreg::RegKey::predef(HKEY_LOCAL_MACHINE)
@@ -125,6 +128,7 @@ fn cpu_info() -> Cpu {
     }
 }
 
+#[cfg(windows)]
 fn physical_cores() -> Option<u32> {
     use windows::Win32::System::SystemInformation::{
         GetLogicalProcessorInformation, RelationProcessorCore, SYSTEM_LOGICAL_PROCESSOR_INFORMATION,
@@ -147,6 +151,7 @@ fn physical_cores() -> Option<u32> {
     (n > 0).then_some(n)
 }
 
+#[cfg(windows)]
 fn ram_mb() -> u64 {
     use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
     let mut m = MEMORYSTATUSEX {
@@ -161,6 +166,7 @@ fn ram_mb() -> u64 {
     0
 }
 
+#[cfg(windows)]
 fn gpus() -> Vec<Gpu> {
     use windows::core::Interface;
     use windows::Win32::Graphics::Dxgi::{
@@ -230,6 +236,7 @@ pub fn collect(
     }
 }
 
+#[cfg(windows)]
 /// SMBIOS system UUID (type 1 table), read with GetSystemFirmwareTable.
 fn smbios_uuid() -> Option<[u8; 16]> {
     use windows::Win32::System::SystemInformation::{GetSystemFirmwareTable, FIRMWARE_TABLE_PROVIDER};
@@ -274,6 +281,7 @@ fn smbios_uuid() -> Option<[u8; 16]> {
     None
 }
 
+#[cfg(windows)]
 fn machine_guid() -> Option<String> {
     use winreg::enums::{HKEY_LOCAL_MACHINE, KEY_READ, KEY_WOW64_64KEY};
     winreg::RegKey::predef(HKEY_LOCAL_MACHINE)
@@ -283,6 +291,7 @@ fn machine_guid() -> Option<String> {
         .filter(|g| g.len() >= 16)
 }
 
+#[cfg(windows)]
 /// Stable, non-reversible device id for licence activations.
 pub fn stable_device_id() -> Option<String> {
     use sha2::{Digest, Sha256};
@@ -295,8 +304,184 @@ pub fn stable_device_id() -> Option<String> {
     Some(zirtola_core::b64::encode_url(&digest))
 }
 
+// ---------------------------------------------------------------- Linux
+
+/// `/etc/os-release`: `PRETTY_NAME` ("Ubuntu 24.04.1 LTS"), `VERSION_ID`, and the kernel release as the build.
+#[cfg(not(windows))]
+fn os_info() -> Os {
+    let rel = std::fs::read_to_string("/etc/os-release")
+        .or_else(|_| std::fs::read_to_string("/usr/lib/os-release"))
+        .unwrap_or_default();
+    let field = |k: &str| {
+        rel.lines()
+            .find_map(|l| l.strip_prefix(k).and_then(|v| v.strip_prefix('=')))
+            .map(|v| v.trim().trim_matches('"').to_string())
+            .unwrap_or_default()
+    };
+    let name = Some(field("PRETTY_NAME")).filter(|s| !s.is_empty()).unwrap_or_else(|| field("NAME"));
+    Os {
+        name: if name.is_empty() { "Linux".into() } else { name },
+        version: field("VERSION_ID"),
+        build: std::fs::read_to_string("/proc/sys/kernel/osrelease").unwrap_or_default().trim().to_string(),
+    }
+}
+
+/// `/proc/cpuinfo`: the model name, and physical cores as distinct (physical id, core id) pairs.
+#[cfg(not(windows))]
+fn cpu_info() -> Cpu {
+    let info = std::fs::read_to_string("/proc/cpuinfo").unwrap_or_default();
+    parse_cpuinfo(&info, std::thread::available_parallelism().map(|n| n.get() as u32).unwrap_or(0))
+}
+
+#[cfg(any(not(windows), test))]
+fn parse_cpuinfo(info: &str, threads: u32) -> Cpu {
+    let val = |l: &str| l.split_once(':').map(|(_, v)| v.trim().to_string()).unwrap_or_default();
+    let model = info.lines().find(|l| l.starts_with("model name")).map(val).unwrap_or_default();
+    let mut cores = std::collections::HashSet::new();
+    let (mut phys, mut core) = (String::new(), String::new());
+    for l in info.lines().chain(std::iter::once("")) {
+        if l.starts_with("physical id") {
+            phys = val(l);
+        } else if l.starts_with("core id") {
+            core = val(l);
+        } else if l.trim().is_empty() {
+            if !core.is_empty() {
+                cores.insert((std::mem::take(&mut phys), std::mem::take(&mut core)));
+            }
+        }
+    }
+    Cpu {
+        model: model.split_whitespace().collect::<Vec<_>>().join(" "),
+        cores: if cores.is_empty() { threads } else { cores.len() as u32 },
+        threads,
+    }
+}
+
+/// `MemTotal` from `/proc/meminfo`.
+#[cfg(not(windows))]
+fn ram_mb() -> u64 {
+    std::fs::read_to_string("/proc/meminfo")
+        .ok()
+        .and_then(|m| {
+            m.lines()
+                .find_map(|l| l.strip_prefix("MemTotal:"))
+                .and_then(|v| v.trim().trim_end_matches("kB").trim().parse::<u64>().ok())
+        })
+        .map(|kb| kb / 1024)
+        .unwrap_or(0)
+}
+
+/// Display adapters from `/sys/class/drm/card*/device`: the name from `lspci` when it is installed (else the
+/// vendor and PCI id), VRAM where the driver reports it (amdgpu), and the kernel driver with its version. Never
+/// fails: what can't be read stays empty.
+#[cfg(not(windows))]
+fn gpus() -> Vec<Gpu> {
+    let mut out: Vec<Gpu> = Vec::new();
+    let Ok(cards) = std::fs::read_dir("/sys/class/drm") else { return out };
+    let mut devs: Vec<std::path::PathBuf> = cards
+        .flatten()
+        .filter(|e| {
+            let n = e.file_name().to_string_lossy().to_string();
+            n.starts_with("card") && n[4..].chars().all(|c| c.is_ascii_digit())
+        })
+        .map(|e| e.path().join("device"))
+        .collect();
+    devs.sort();
+    let lspci = std::process::Command::new("lspci")
+        .args(["-mm", "-nn"])
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).to_string())
+        .unwrap_or_default();
+    let read = |p: std::path::PathBuf| std::fs::read_to_string(p).map(|s| s.trim().to_string()).unwrap_or_default();
+    for dev in devs {
+        let vendor = read(dev.join("vendor")).trim_start_matches("0x").to_ascii_lowercase();
+        let device = read(dev.join("device")).trim_start_matches("0x").to_ascii_lowercase();
+        if vendor.is_empty() {
+            continue;
+        }
+        let slot = std::fs::canonicalize(&dev)
+            .ok()
+            .and_then(|p| p.file_name().map(|n| n.to_string_lossy().to_string()))
+            .unwrap_or_default();
+        let name = lspci_name(&lspci, &slot).unwrap_or_else(|| {
+            let v = match vendor.as_str() {
+                "10de" => "NVIDIA",
+                "1002" => "AMD",
+                "8086" => "Intel",
+                _ => "GPU",
+            };
+            format!("{v} [{vendor}:{device}]")
+        });
+        let vram_mb = read(dev.join("mem_info_vram_total")).parse::<u64>().unwrap_or(0) / (1024 * 1024);
+        let driver_name = std::fs::read_link(dev.join("driver"))
+            .ok()
+            .and_then(|p| p.file_name().map(|n| n.to_string_lossy().to_string()))
+            .unwrap_or_default();
+        let driver_ver = if driver_name.is_empty() { String::new() } else { read(std::path::PathBuf::from(format!("/sys/module/{driver_name}/version"))) };
+        let driver = [driver_name, driver_ver].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" ");
+        if !out.iter().any(|g| g.name == name && g.vram_mb == vram_mb) {
+            out.push(Gpu { name, vram_mb, driver });
+        }
+    }
+    out
+}
+
+/// The device name `lspci -mm -nn` gives for a PCI slot (`0000:01:00.0` in sysfs, `01:00.0` in lspci):
+/// `01:00.0 "VGA compatible controller [0300]" "NVIDIA Corporation [10de]" "GA104 [GeForce RTX 3070] [2484]" ...`
+/// becomes `NVIDIA Corporation GA104 [GeForce RTX 3070]`.
+#[cfg(any(not(windows), test))]
+fn lspci_name(lspci: &str, slot: &str) -> Option<String> {
+    let short = slot.split_once(':').map(|(dom, rest)| if dom.len() == 4 { rest } else { slot }).unwrap_or(slot);
+    if short.is_empty() {
+        return None;
+    }
+    let line = lspci.lines().find(|l| l.starts_with(short) || l.starts_with(slot))?;
+    let quoted: Vec<&str> = line.split('"').skip(1).step_by(2).collect();
+    let strip_id = |s: &str| {
+        let s = s.trim();
+        match s.rfind(" [") {
+            Some(i) if s.ends_with(']') && s[i + 2..s.len() - 1].chars().all(|c| c.is_ascii_hexdigit()) => s[..i].to_string(),
+            _ => s.to_string(),
+        }
+    };
+    let vendor = strip_id(quoted.get(1)?);
+    let device = strip_id(quoted.get(2)?);
+    Some(format!("{vendor} {device}").trim().to_string()).filter(|s| !s.is_empty())
+}
+
+/// Stable, non-reversible device id for licence activations: the systemd/D-Bus machine id (the readable stand-in
+/// for Windows' MachineGuid; the SMBIOS UUID is root-only on Linux).
+#[cfg(not(windows))]
+pub fn stable_device_id() -> Option<String> {
+    use sha2::{Digest, Sha256};
+    let id = ["/etc/machine-id", "/var/lib/dbus/machine-id"]
+        .iter()
+        .filter_map(|p| std::fs::read_to_string(p).ok())
+        .map(|s| s.trim().to_ascii_lowercase())
+        .find(|s| s.len() >= 16)?;
+    let digest = Sha256::digest(format!("zirtola-device-v2|machineid:{id}").as_bytes());
+    Some(zirtola_core::b64::encode_url(&digest))
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn lspci_and_cpuinfo_are_read() {
+        let lspci = "00:02.0 \"VGA compatible controller [0300]\" \"Intel Corporation [8086]\" \"UHD Graphics 630 [3e92]\" -r02 \"Dell [1028]\" \"Device [085c]\"\n\
+                     01:00.0 \"VGA compatible controller [0300]\" \"NVIDIA Corporation [10de]\" \"GA104 [GeForce RTX 3070] [2484]\" -ra1 \"\" \"\"";
+        assert_eq!(super::lspci_name(lspci, "0000:01:00.0").as_deref(), Some("NVIDIA Corporation GA104 [GeForce RTX 3070]"));
+        assert_eq!(super::lspci_name(lspci, "0000:00:02.0").as_deref(), Some("Intel Corporation UHD Graphics 630"));
+        assert_eq!(super::lspci_name(lspci, "0000:02:00.0"), None);
+        let info = "processor\t: 0\nmodel name\t: AMD Ryzen 7  5800X 8-Core Processor\nphysical id\t: 0\ncore id\t\t: 0\n\n\
+                    processor\t: 1\nmodel name\t: AMD Ryzen 7  5800X 8-Core Processor\nphysical id\t: 0\ncore id\t\t: 0\n\n\
+                    processor\t: 2\nmodel name\t: AMD Ryzen 7  5800X 8-Core Processor\nphysical id\t: 0\ncore id\t\t: 1\n";
+        let c = super::parse_cpuinfo(info, 3);
+        assert_eq!(c.model, "AMD Ryzen 7 5800X 8-Core Processor");
+        assert_eq!((c.cores, c.threads), (2, 3));
+    }
+
     #[test]
     fn device_id_is_stable_and_opaque() {
         // Same machine: same id every time (reinstalling the launcher reads the

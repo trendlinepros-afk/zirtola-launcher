@@ -14,8 +14,12 @@
 //! (installer/hooks.nsh), so a launcher left over from anything else can't block it either.
 
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
-use tauri::{AppHandle, Manager};
+use std::sync::atomic::AtomicBool;
+#[cfg(windows)]
+use std::sync::atomic::Ordering;
+use tauri::AppHandle;
+#[cfg(windows)]
+use tauri::Manager;
 
 /// Set once the update's setup is running: the launcher's exit then ends the process outright (lib.rs).
 pub static QUITTING: AtomicBool = AtomicBool::new(false);

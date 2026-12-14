@@ -171,7 +171,18 @@ pub fn watch_game(
     let started = SystemTime::now();
     GAMES_RUNNING.fetch_add(1, Ordering::SeqCst);
     std::thread::spawn(move || {
-        let code = child.wait().ok().and_then(|s| s.code());
+        let code = child.wait().ok().and_then(|s| {
+            // (Linux: a game ended by a signal has no exit code; report it the way a shell does, 128 + signal)
+            #[cfg(unix)]
+            {
+                use std::os::unix::process::ExitStatusExt;
+                s.code().or_else(|| s.signal().map(|sig| 128 + sig))
+            }
+            #[cfg(not(unix))]
+            {
+                s.code()
+            }
+        });
         if let Some(t) = tracker {
             t.finish();
         }
@@ -340,7 +351,7 @@ pub async fn send(app: &AppHandle, id: &str, comment: &str) -> CmdResult<String>
         "game_id": c.game_id,
         "game_version": c.game_version,
         "build_id": c.build_id,
-        "platform": "win64",
+        "platform": crate::jobs::PLATFORM,
         "device_id": state.device_id(),
         "exit_code": c.exit_code,
         "comment": comment.chars().take(2000).collect::<String>(),

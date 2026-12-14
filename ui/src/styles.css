@@ -15,7 +15,7 @@
   --radius: 12px;
   --focus: 0 0 0 2px var(--bg), 0 0 0 4px var(--gold-2);
   color-scheme: dark;
-  font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif;
+  font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, "Noto Sans", "Ubuntu", "Cantarell", sans-serif;
   font-size: 14px;
   color: var(--text);
   background: var(--bg);
@@ -395,7 +395,7 @@ textarea.text.comment { width: 100%; height: auto; padding: 10px 12px; resize: v
 .as-msg p:last-child, .as-msg ul:last-child, .as-msg ol:last-child { margin-bottom: 0; }
 .as-msg ul, .as-msg ol { margin: 0 0 8px; padding-left: 20px; }
 .as-msg li { margin: 2px 0; }
-.as-msg code { font-family: "Cascadia Mono", Consolas, monospace; font-size: 12.5px; background: #0f1318; padding: 1px 5px; border-radius: 4px; }
+.as-msg code { font-family: "Cascadia Mono", Consolas, "DejaVu Sans Mono", "Noto Sans Mono", monospace; font-size: 12.5px; background: #0f1318; padding: 1px 5px; border-radius: 4px; }
 .as-msg strong { color: #fff; }
 .as-msg.user { align-self: flex-end; background: #2a2416; border: 1px solid #4a3b1c; white-space: pre-wrap; }
 .as-msg.bot { align-self: flex-start; background: var(--panel); border: 1px solid var(--line); }
@@ -416,8 +416,8 @@ textarea.text.comment { width: 100%; height: auto; padding: 10px 12px; resize: v
 
 /* ---------------------------------------------------------------- languages (docs/localization.md) */
 /* Chinese and Japanese use the fonts Windows ships; Segoe UI has Latin and Cyrillic. Nothing is downloaded. */
-:lang(zh-CN) { font-family: "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif; }
-:lang(ja) { font-family: "Segoe UI Variable Text", "Segoe UI", "Yu Gothic UI", "Meiryo UI", "Meiryo", sans-serif; }
+:lang(zh-CN) { font-family: "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans CJK SC", "Noto Sans SC", "WenQuanYi Micro Hei", sans-serif; }
+:lang(ja) { font-family: "Segoe UI Variable Text", "Segoe UI", "Yu Gothic UI", "Meiryo UI", "Meiryo", "Noto Sans CJK JP", "Noto Sans JP", sans-serif; }
 /* (no letter-spaced capitals for scripts without capitals) */
 :lang(zh-CN) .pill, :lang(ja) .pill { letter-spacing: 0; }
 /* CJK has no spaces, so a narrow button would break between any two characters ("送/信"); keep button labels whole,

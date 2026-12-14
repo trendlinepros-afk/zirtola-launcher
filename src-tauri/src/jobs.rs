@@ -16,7 +16,12 @@ use tauri::{AppHandle, Emitter, Manager};
 use tokio_util::sync::CancellationToken;
 use zirtola_core::install::{self, ApplyOptions, InstallError, InstallRecord, Phase, Progress};
 
+/// The game build line this launcher installs (`/v1/games/{id}/manifest?platform=...`): Windows builds are
+/// `win64`, Linux builds `linux64`.
+#[cfg(not(target_os = "linux"))]
 pub const PLATFORM: &str = "win64";
+#[cfg(target_os = "linux")]
+pub const PLATFORM: &str = "linux64";
 
 #[derive(Serialize, Clone)]
 struct ProgressEvent<'a> {

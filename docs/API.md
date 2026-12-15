@@ -260,6 +260,11 @@ template and resumes. Servers should support `Range` (the mock does).
 { "game_id": "dirt-simulator", "device_id": "<device id, 16-128 base64url chars>", "device_name": "Windows 11 Pro · NVIDIA GeForce RTX 3070" }
 ```
 
+Optional (launcher 0.2.20+): `"os": "windows" | "linux"`, and while Settings → "Share hardware info" is on
+`"os_name"` / `"os_version"` (`"Windows 11 Pro"` / `"23H2"`; on Linux `/etc/os-release` `PRETTY_NAME` / `VERSION_ID`,
+e.g. `"Ubuntu 24.04.1 LTS"` / `"24.04"`). The website keeps them on the device's activation for Studio → Reporting →
+Platforms; older launchers send none of them.
+
 ```json
 { "token": "<JWT>", "expires_at": "2026-10-25T15:35:00Z" }
 ```

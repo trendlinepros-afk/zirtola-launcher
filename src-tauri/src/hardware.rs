@@ -83,7 +83,7 @@ fn reg_str(key: &winreg::RegKey, name: &str) -> String {
 }
 
 #[cfg(windows)]
-fn os_info() -> Os {
+pub fn os_info() -> Os {
     use winreg::enums::HKEY_LOCAL_MACHINE;
     let hklm = winreg::RegKey::predef(HKEY_LOCAL_MACHINE);
     let Ok(k) = hklm.open_subkey("SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion") else {
@@ -308,7 +308,7 @@ pub fn stable_device_id() -> Option<String> {
 
 /// `/etc/os-release`: `PRETTY_NAME` ("Ubuntu 24.04.1 LTS"), `VERSION_ID`, and the kernel release as the build.
 #[cfg(not(windows))]
-fn os_info() -> Os {
+pub fn os_info() -> Os {
     let rel = std::fs::read_to_string("/etc/os-release")
         .or_else(|_| std::fs::read_to_string("/usr/lib/os-release"))
         .unwrap_or_default();

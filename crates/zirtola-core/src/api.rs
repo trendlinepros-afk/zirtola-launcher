@@ -697,15 +697,12 @@ impl ApiClient {
         device_name: &str,
         version: &str,
         branch: &str,
+        os: &LaunchOs,
     ) -> Result<LaunchToken, ApiError> {
         // The installed version and channel let the website refuse installs
         // older than a required (mandatory) release.
-        self.post(
-            "/v1/launch-tokens",
-            Some(at),
-            &serde_json::json!({ "game_id": game_id, "device_id": device_id, "device_name": device_name, "version": version, "branch": branch }),
-        )
-        .await
+        self.post("/v1/launch-tokens", Some(at), &launch_token_body(game_id, device_id, device_name, version, branch, os))
+            .await
     }
 }
 
@@ -732,5 +729,50 @@ mod playtime_tests {
         .unwrap();
         assert_eq!(p.games[0].hours, 5.25);
         assert!(p.results[0].ok);
+    }
+}
+
+/// The PC's system, sent with each launch-token request for the studio's platform figures
+/// (Windows vs Linux, and which distro). `os` is "windows" or "linux"; `name` and `version`
+/// ("Windows 11 Pro" / "23H2", os-release PRETTY_NAME / VERSION_ID) are left empty when the
+/// player has turned "Share hardware info" off.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct LaunchOs {
+    pub os: String,
+    pub name: String,
+    pub version: String,
+}
+
+fn launch_token_body(game_id: &str, device_id: &str, device_name: &str, version: &str, branch: &str, os: &LaunchOs) -> serde_json::Value {
+    let mut body = serde_json::json!({ "game_id": game_id, "device_id": device_id, "device_name": device_name, "version": version, "branch": branch });
+    if !os.os.is_empty() {
+        body["os"] = serde_json::Value::String(os.os.clone());
+    }
+    if !os.name.is_empty() {
+        body["os_name"] = serde_json::Value::String(os.name.clone());
+    }
+    if !os.version.is_empty() {
+        body["os_version"] = serde_json::Value::String(os.version.clone());
+    }
+    body
+}
+
+#[cfg(test)]
+mod launch_os_tests {
+    use super::*;
+
+    #[test]
+    fn launch_token_body_adds_only_the_os_fields_it_has() {
+        let os = LaunchOs { os: "linux".into(), name: "Ubuntu 24.04.1 LTS".into(), version: "24.04".into() };
+        let b = launch_token_body("g", "d", "n", "1.0", "live", &os);
+        assert_eq!(b["os"], "linux");
+        assert_eq!(b["os_name"], "Ubuntu 24.04.1 LTS");
+        assert_eq!(b["os_version"], "24.04");
+        assert_eq!(b["game_id"], "g");
+        let only = launch_token_body("g", "d", "n", "1.0", "live", &LaunchOs { os: "windows".into(), ..Default::default() });
+        assert_eq!(only["os"], "windows");
+        assert!(only.get("os_name").is_none() && only.get("os_version").is_none());
+        let none = launch_token_body("g", "d", "n", "1.0", "live", &LaunchOs::default());
+        assert!(none.get("os").is_none());
     }
 }

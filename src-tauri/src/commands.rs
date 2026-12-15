@@ -283,6 +283,20 @@ pub async fn library(state: State<'_, AppState>) -> CmdResult<Vec<LibraryGame>> 
 
 // ---------------------------------------------------------------- folders & disk
 
+/// The system sent with a launch-token request (see `zirtola_core::api::LaunchOs`): "linux" for the
+/// Linux launcher's builds, else "windows"; the OS name and version only when `with_name` (hardware
+/// sharing on).
+fn launch_os(with_name: bool) -> zirtola_core::api::LaunchOs {
+    let os = if PLATFORM == "linux64" { "linux" } else { "windows" };
+    let (name, version) = if with_name {
+        let o = crate::hardware::os_info();
+        (o.name, o.version)
+    } else {
+        (String::new(), String::new())
+    };
+    zirtola_core::api::LaunchOs { os: os.into(), name, version }
+}
+
 fn folder_name(title: &str) -> String {
     let s: String = title
         .chars()
@@ -575,12 +589,15 @@ pub async fn launch_game(
         .map(|r| r.branch.clone())
         .unwrap_or_else(|| "live".into());
     let version = m.version.clone();
+    // The system for the studio's platform figures: always Windows or Linux; the
+    // OS name and version (os-release on Linux) only while hardware sharing is on.
+    let os = launch_os(state.settings.lock().await.share_hardware_info);
     let token = state
         .authed(|at| {
             let api = state.api.clone();
             let gid = game_id.clone();
-            let (did, dname, ver, br) = (device_id.clone(), device_name.clone(), version.clone(), branch.clone());
-            async move { api.launch_token(&at, &gid, &did, &dname, &ver, &br).await }
+            let (did, dname, ver, br, os) = (device_id.clone(), device_name.clone(), version.clone(), branch.clone(), os.clone());
+            async move { api.launch_token(&at, &gid, &did, &dname, &ver, &br, &os).await }
         })
         .await?;
     // The run's playtime id, also given to the game so its career-stats

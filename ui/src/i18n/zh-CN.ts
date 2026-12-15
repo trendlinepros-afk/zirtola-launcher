@@ -44,6 +44,13 @@ export const zhCN: Dict = {
   "signin.button": "通过浏览器登录",
   "signin.noAccount": "还没有账户？",
   "signin.createAccount": "在网站上创建",
+  "signin.linkHelp": "如果浏览器没有打开，请复制此链接并在浏览器中打开：",
+  "signin.noBrowser": "无法打开浏览器。请复制此链接并在浏览器中打开以登录：",
+  "signin.copyLink": "复制链接",
+  "signin.copied": "链接已复制",
+  "signin.pasteHelp": "浏览器在另一台设备上，或提示无法连接？请把它最后停留的地址粘贴到这里：",
+  "signin.pasteButton": "使用此地址",
+  "signin.pasteBad": "这不是本次登录的地址。请粘贴浏览器地址栏中的完整地址。",
   "signin.signedInAs": "已登录为 {name}",
   "signin.offline": "暂时无法连接 Zirtola（{error}）。",
 

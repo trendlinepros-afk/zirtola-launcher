@@ -44,6 +44,13 @@ export const pl: Dict = {
   "signin.button": "Zaloguj się przez przeglądarkę",
   "signin.noAccount": "Nie masz jeszcze konta?",
   "signin.createAccount": "Załóż je na stronie",
+  "signin.linkHelp": "Jeśli przeglądarka się nie otworzyła, skopiuj ten link i otwórz go w przeglądarce:",
+  "signin.noBrowser": "Nie udało się otworzyć przeglądarki. Skopiuj ten link i otwórz go w przeglądarce, aby się zalogować:",
+  "signin.copyLink": "Kopiuj link",
+  "signin.copied": "Skopiowano link",
+  "signin.pasteHelp": "Przeglądarka na innym urządzeniu albo pisze, że nie może się połączyć? Wklej tutaj adres, na którym się zatrzymała:",
+  "signin.pasteButton": "Użyj tego adresu",
+  "signin.pasteBad": "To nie jest adres tego logowania. Wklej cały adres z paska adresu przeglądarki.",
   "signin.signedInAs": "Zalogowano jako {name}",
   "signin.offline": "Nie można teraz połączyć się z Zirtola ({error}).",
 

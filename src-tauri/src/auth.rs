@@ -167,11 +167,59 @@ fn page(title: &str, body: &str) -> String {
     )
 }
 
-/// Run the full browser sign-in and return fresh tokens.
+/// What the sign-in screen shows while it waits: the link (always, with a Copy button) and whether the browser
+/// opened, so a player whose browser can't be started still finishes by hand.
+#[derive(Clone, serde::Serialize)]
+pub struct SignInLink {
+    pub url: String,
+    pub opened: bool,
+    /// How it was opened, or why it couldn't be (English, for the log and the details line).
+    pub detail: String,
+}
+
+/// The code and state from a pasted callback address (`http://127.0.0.1:<port>/callback?code=..&state=..`, what the
+/// browser shows when it can't reach the launcher: another device, or a sandbox that blocks localhost). Also takes the
+/// bare query string. None when it has neither a code nor an error.
+pub fn parse_pasted_callback(text: &str) -> Option<String> {
+    let t = text.trim();
+    let query = match t.find('?') {
+        Some(i) => &t[i + 1..],
+        None => t,
+    };
+    let query = query.split('#').next().unwrap_or("");
+    (query_param(query, "code").is_some() || query_param(query, "error").is_some()).then(|| query.to_string())
+}
+
+/// What one callback query means for the waiting sign-in.
+#[derive(Debug, PartialEq)]
+enum Callback {
+    Code(String),
+    WrongState,
+    Error(String),
+    Nothing,
+}
+
+fn read_callback(query: &str, state: &str) -> Callback {
+    if query_param(query, "state").as_deref() != Some(state) {
+        return Callback::WrongState;
+    }
+    if let Some(err) = query_param(query, "error") {
+        return Callback::Error(err);
+    }
+    match query_param(query, "code") {
+        Some(c) => Callback::Code(c),
+        None => Callback::Nothing,
+    }
+}
+
+/// Run the full browser sign-in and return fresh tokens. `on_link` gets the sign-in link once the browser was asked to
+/// open it (opened or not); `pasted` takes callback addresses the player pastes into the launcher.
 pub async fn sign_in_browser(
     api: &ApiClient,
     cfg: &ServiceConfig,
     cancel: CancellationToken,
+    on_link: impl FnOnce(SignInLink),
+    mut pasted: tokio::sync::mpsc::UnboundedReceiver<String>,
 ) -> anyhow::Result<Tokens> {
     let verifier = random_b64(48);
     let challenge = b64::encode_url(&Sha256::digest(verifier.as_bytes()));
@@ -199,19 +247,50 @@ pub async fn sign_in_browser(
     let suppressed = std::env::var_os("ZIRTOLA_NO_BROWSER").is_some();
     #[cfg(not(debug_assertions))]
     let suppressed = false;
-    if suppressed {
+    // Opening the browser can fail (Linux: no xdg-open, no default browser, an AppImage environment; it used to stop
+    // sign-in with the opener's error, e.g. "Input/output error"). It never stops sign-in now: the screen shows the
+    // link to open by hand, and the loopback listener below waits either way.
+    let link = if suppressed {
         #[cfg(debug_assertions)]
         eprintln!("ZIRTOLA_AUTHORIZE_URL={auth}");
+        SignInLink { url: auth.to_string(), opened: false, detail: "test mode: browser switched off".into() }
     } else {
-        open::that_detached(auth.as_str())?;
-    }
+        let url = auth.to_string();
+        let u2 = url.clone();
+        let res = tokio::task::spawn_blocking(move || crate::browser::open_web(&u2))
+            .await
+            .unwrap_or_else(|e| Err(format!("opener crashed: {e}")));
+        match res {
+            Ok(how) => {
+                log::info!("sign-in: browser opened ({how})");
+                SignInLink { url, opened: true, detail: how }
+            }
+            Err(why) => {
+                log::warn!("sign-in: could not open the browser: {why}");
+                crate::startup::note(format!("sign-in: could not open the browser: {why}"));
+                SignInLink { url, opened: false, detail: why }
+            }
+        }
+    };
+    on_link(link);
 
-    let deadline = tokio::time::sleep(Duration::from_secs(600));
+    let deadline = tokio::time::sleep(Duration::from_secs(900));
     tokio::pin!(deadline);
     let code = loop {
         let (mut sock, _) = tokio::select! {
             _ = cancel.cancelled() => anyhow::bail!("sign-in cancelled"),
             _ = &mut deadline => anyhow::bail!("sign-in timed out"),
+            Some(text) = pasted.recv() => {
+                match read_callback(&text, &state) {
+                    Callback::Code(c) => break c,
+                    Callback::Error(err) => anyhow::bail!("sign-in was not completed ({err})"),
+                    // A stale or foreign address: keep waiting; the UI says it didn't match.
+                    Callback::WrongState | Callback::Nothing => {
+                        log::warn!("sign-in: a pasted address did not match this sign-in");
+                        continue;
+                    }
+                }
+            }
             r = listener.accept() => r?,
         };
         let mut buf = vec![0u8; 8192];
@@ -233,26 +312,21 @@ pub async fn sign_in_browser(
                 .await;
             continue;
         };
-        if query_param(query, "state").as_deref() != Some(state.as_str()) {
-            let _ = sock
-                .write_all(page("Sign-in failed", "The response did not match this sign-in attempt. Try again from the launcher.").as_bytes())
-                .await;
-            continue;
-        }
-        if let Some(err) = query_param(query, "error") {
-            let _ = sock
-                .write_all(
-                    page(
-                        "Sign-in cancelled",
-                        "You can close this tab and return to the launcher.",
-                    )
-                    .as_bytes(),
-                )
-                .await;
-            anyhow::bail!("sign-in was not completed ({err})");
-        }
-        let Some(code) = query_param(query, "code") else {
-            continue;
+        let code = match read_callback(query, &state) {
+            Callback::WrongState => {
+                let _ = sock
+                    .write_all(page("Sign-in failed", "The response did not match this sign-in attempt. Try again from the launcher.").as_bytes())
+                    .await;
+                continue;
+            }
+            Callback::Error(err) => {
+                let _ = sock
+                    .write_all(page("Sign-in cancelled", "You can close this tab and return to the launcher.").as_bytes())
+                    .await;
+                anyhow::bail!("sign-in was not completed ({err})");
+            }
+            Callback::Nothing => continue,
+            Callback::Code(c) => c,
         };
         let _ = sock
             .write_all(
@@ -303,4 +377,129 @@ pub async fn refresh(
         tokens.refresh_token = Some(refresh_token.to_string());
     }
     Ok(tokens)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_pasted_callback_address_gives_its_query() {
+        let q = parse_pasted_callback("  http://127.0.0.1:41234/callback?code=abc&state=xyz \n").unwrap();
+        assert_eq!(read_callback(&q, "xyz"), Callback::Code("abc".into()));
+        // the bare query, and a fragment the browser kept
+        let q = parse_pasted_callback("code=abc&state=xyz#").unwrap();
+        assert_eq!(read_callback(&q, "xyz"), Callback::Code("abc".into()));
+        // another attempt's address
+        assert_eq!(read_callback(&q, "other"), Callback::WrongState);
+        // the website's refusal
+        let q = parse_pasted_callback("http://127.0.0.1:1/callback?error=access_denied&state=xyz").unwrap();
+        assert_eq!(read_callback(&q, "xyz"), Callback::Error("access_denied".into()));
+        // not a callback at all
+        assert_eq!(parse_pasted_callback("https://www.zirtola.com/"), None);
+        assert_eq!(parse_pasted_callback(""), None);
+    }
+
+    /// A one-endpoint mock token server on loopback: answers every POST with tokens, after checking the form carries
+    /// the code it expects and the PKCE verifier. Returns its token endpoint.
+    async fn mock_token_server(want_code: &'static str) -> String {
+        let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = l.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            loop {
+                let (mut s, _) = l.accept().await.unwrap();
+                let mut buf = vec![0u8; 16384];
+                let mut got = 0;
+                // read headers + body (small form)
+                loop {
+                    let n = s.read(&mut buf[got..]).await.unwrap();
+                    got += n;
+                    let text = String::from_utf8_lossy(&buf[..got]);
+                    if let Some(i) = text.find("\r\n\r\n") {
+                        let len: usize = text
+                            .lines()
+                            .find_map(|l| l.to_ascii_lowercase().strip_prefix("content-length:").map(|v| v.trim().parse().unwrap()))
+                            .unwrap_or(0);
+                        if got >= i + 4 + len || n == 0 {
+                            break;
+                        }
+                    }
+                    if n == 0 {
+                        break;
+                    }
+                }
+                let text = String::from_utf8_lossy(&buf[..got]).to_string();
+                let body = text.split("\r\n\r\n").nth(1).unwrap_or("");
+                let good = query_param(body, "code").as_deref() == Some(want_code)
+                    && query_param(body, "code_verifier").is_some_and(|v| v.len() >= 43)
+                    && query_param(body, "grant_type").as_deref() == Some("authorization_code");
+                let (status, json) = if good {
+                    ("200 OK", r#"{"access_token":"at","token_type":"Bearer","expires_in":3600,"refresh_token":"rt"}"#)
+                } else {
+                    ("400 Bad Request", r#"{"error":"invalid_grant"}"#)
+                };
+                let resp = format!("HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{json}", json.len());
+                let _ = s.write_all(resp.as_bytes()).await;
+            }
+        });
+        format!("http://127.0.0.1:{port}/oauth/token")
+    }
+
+    fn cfg(token_endpoint: &str) -> ServiceConfig {
+        serde_json::from_value(serde_json::json!({
+            "issuer": "http://127.0.0.1",
+            "authorization_endpoint": "http://127.0.0.1:9/oauth/authorize",
+            "token_endpoint": token_endpoint,
+            "client_id": "zirtola-launcher",
+            "scopes": ["launcher", "offline_access"],
+            "store_url": "http://127.0.0.1/store"
+        }))
+        .unwrap()
+    }
+
+    /// The whole sign-in with the browser failing to open (as on the Arch player's PC): the link still comes out, and
+    /// both ways back finish it: the loopback callback (link opened by hand on this PC) and a pasted address (browser
+    /// elsewhere). The browser is switched off with the debug-only ZIRTOLA_NO_BROWSER, so nothing opens.
+    #[tokio::test]
+    async fn sign_in_finishes_by_hand_when_no_browser_opens() {
+        std::env::set_var("ZIRTOLA_NO_BROWSER", "1");
+        let api = ApiClient::new("http://127.0.0.1:9").unwrap();
+
+        // 1. Loopback: the player opens the link by hand; the website redirects to the launcher's port.
+        let cfg1 = cfg(&mock_token_server("code-loop").await);
+        let (_tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        let (link_tx, link_rx) = tokio::sync::oneshot::channel();
+        let signin = tokio::spawn({
+            let api = ApiClient::new("http://127.0.0.1:9").unwrap();
+            async move { sign_in_browser(&api, &cfg1, CancellationToken::new(), move |l| { let _ = link_tx.send(l); }, rx).await }
+        });
+        let link = link_rx.await.unwrap();
+        assert!(!link.opened);
+        let u = url::Url::parse(&link.url).unwrap();
+        let q = |k: &str| u.query_pairs().find(|(n, _)| n == k).map(|(_, v)| v.into_owned()).unwrap();
+        let redirect = q("redirect_uri");
+        assert!(redirect.starts_with("http://127.0.0.1:") && redirect.ends_with("/callback"), "loopback redirect: {redirect}");
+        // a wrong state is turned away and the sign-in keeps waiting
+        let bad = reqwest::get(format!("{redirect}?code=code-loop&state=nope")).await.unwrap().text().await.unwrap();
+        assert!(bad.contains("did not match"));
+        let page = reqwest::get(format!("{redirect}?code=code-loop&state={}", q("state"))).await.unwrap().text().await.unwrap();
+        assert!(page.contains("signed in"));
+        let t = signin.await.unwrap().unwrap();
+        assert_eq!(t.access_token, "at");
+        assert_eq!(t.refresh_token.as_deref(), Some("rt"));
+
+        // 2. Paste: the browser (another device) ends on the callback address it can't reach; the player pastes it.
+        let cfg2 = cfg(&mock_token_server("code-paste").await);
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        let (link_tx, link_rx) = tokio::sync::oneshot::channel();
+        let signin = tokio::spawn(async move { sign_in_browser(&api, &cfg2, CancellationToken::new(), move |l| { let _ = link_tx.send(l); }, rx).await });
+        let link = link_rx.await.unwrap();
+        let u = url::Url::parse(&link.url).unwrap();
+        let q = |k: &str| u.query_pairs().find(|(n, _)| n == k).map(|(_, v)| v.into_owned()).unwrap();
+        // another attempt's address first: ignored
+        tx.send(parse_pasted_callback(&format!("{}?code=code-paste&state=old", q("redirect_uri"))).unwrap()).unwrap();
+        tx.send(parse_pasted_callback(&format!("  {}?code=code-paste&state={}  ", q("redirect_uri"), q("state"))).unwrap()).unwrap();
+        let t = tokio::time::timeout(Duration::from_secs(20), signin).await.unwrap().unwrap().unwrap();
+        assert_eq!(t.access_token, "at");
+    }
 }

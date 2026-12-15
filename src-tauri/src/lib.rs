@@ -2,6 +2,10 @@
 
 mod assistant;
 mod auth;
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+mod browser;
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+mod links;
 mod commands;
 mod crash;
 mod durable;
@@ -75,13 +79,13 @@ pub fn run() {
             app.manage(st);
             // Linux AppImage: zirtola:// links need a handler entry in ~/.local/share/applications (the .deb ships
             // its own .desktop file with the MimeType). Rewritten each start, so a moved AppImage still opens links.
+            // Written directly (links.rs): the deep-link plugin's register needs update-desktop-database and
+            // xdg-mime, and stopped before setting the default on desktops without them (Arch, 2026-12-15).
             #[cfg(target_os = "linux")]
             if app.env().appimage.is_some() {
-                use tauri_plugin_deep_link::DeepLinkExt;
-                match app.deep_link().register_all() {
-                    Ok(()) => startup::note("zirtola:// links registered for this AppImage"),
-                    Err(e) => startup::note(format!("could not register zirtola:// links: {e}")),
-                }
+                startup::note(links::register(
+                    app.config().product_name.as_deref().unwrap_or("Zirtola Launcher"),
+                ));
             }
             // The window is made here, not from the config, so a WebView2 that won't start gets retried
             // (fresh profile folder, then without the GPU) instead of closing the launcher.
@@ -139,6 +143,8 @@ pub fn run() {
             commands::restore_session,
             commands::sign_in,
             commands::cancel_sign_in,
+            commands::sign_in_paste,
+            commands::sign_in_link,
             commands::sign_out,
             commands::redeem_key,
             commands::library,

@@ -44,6 +44,13 @@ export const de: Dict = {
   "signin.button": "Mit dem Browser anmelden",
   "signin.noAccount": "Noch kein Konto?",
   "signin.createAccount": "Auf der Website erstellen",
+  "signin.linkHelp": "Falls sich dein Browser nicht geöffnet hat, kopiere diesen Link und öffne ihn im Browser:",
+  "signin.noBrowser": "Dein Browser konnte nicht geöffnet werden. Kopiere diesen Link und öffne ihn im Browser, um dich anzumelden:",
+  "signin.copyLink": "Link kopieren",
+  "signin.copied": "Link kopiert",
+  "signin.pasteHelp": "Browser auf einem anderen Gerät, oder er meldet, dass keine Verbindung möglich ist? Füge hier die Adresse ein, bei der er gelandet ist:",
+  "signin.pasteButton": "Diese Adresse verwenden",
+  "signin.pasteBad": "Das ist nicht die Adresse dieser Anmeldung. Füge die ganze Adresse aus der Adressleiste deines Browsers ein.",
   "signin.signedInAs": "Angemeldet als {name}",
   "signin.offline": "Zirtola ist gerade nicht erreichbar ({error}).",
 

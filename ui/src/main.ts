@@ -7,6 +7,8 @@ import {
   onDeepLink,
   onGameCrashed,
   onPlaytimeUpdated,
+  onSignInLink,
+  type SignInLink,
   type CrashCandidate,
   onJobFinished,
   onJobProgress,
@@ -61,6 +63,9 @@ const S = {
   selected: null as string | null,
   progress: new Map<string, JobProgress>(),
   signingIn: false,
+  // The running sign-in's link (shown with Copy, and a box for the address the browser ended on).
+  signInLink: null as SignInLink | null,
+  signInPasteText: "",
   settings: null as Settings | null,
   launcherUpdate: null as LauncherUpdateInfo | null,
   launcherUpdating: null as { downloaded: number; total: number | null } | null,
@@ -229,6 +234,7 @@ function signInScreen() {
             btn("cancel-signin", t("common.cancel"), () => api.cancelSignIn(), { cls: "ghost" }),
           )
         : btn("signin", t("signin.button"), signIn, { cls: "primary big" }),
+      S.signingIn && S.signInLink ? signInLinkBox(S.signInLink) : null,
       S.offline ? h("p", { class: "error-text" }, S.offline) : null,
       S.offline ? btn("retry", t("common.retry"), boot, { cls: "ghost" }) : null,
       S.info?.account_url
@@ -251,9 +257,87 @@ function signInScreen() {
   );
 }
 
+/** Copy text: the clipboard API, else a selected text box and execCommand (WebKitGTK can refuse the API). */
+async function copyText(text: string): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.style.position = "fixed";
+    ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.select();
+    let ok = false;
+    try {
+      ok = document.execCommand("copy");
+    } catch {
+      ok = false;
+    }
+    ta.remove();
+    return ok;
+  }
+}
+
+/** The sign-in link, always shown while signing in: Linux desktops where no browser can be started (no xdg-open,
+ *  an AppImage environment) finish by hand. The paste box takes the address a browser on another device, or one
+ *  that can't reach the launcher, ends on. */
+function signInLinkBox(link: SignInLink) {
+  const linkField = h("input", { class: "signin-link-url", id: "signin-link-url", type: "text", readonly: true, value: link.url, "aria-label": t("signin.copyLink") }) as HTMLInputElement;
+  linkField.addEventListener("focus", () => linkField.select());
+  const paste = h("input", { class: "signin-paste", id: "signin-paste", type: "text", placeholder: "http://127.0.0.1:…/callback?code=…", value: S.signInPasteText, "aria-label": t("signin.pasteButton") }) as HTMLInputElement;
+  paste.addEventListener("input", () => (S.signInPasteText = paste.value));
+  const usePaste = async () => {
+    if (!(await api.signInPaste(paste.value))) toast(t("signin.pasteBad"), "error");
+  };
+  paste.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") void usePaste();
+  });
+  return h(
+    "div",
+    { class: "signin-link" },
+    h("p", { class: link.opened ? "muted small" : "small" }, link.opened ? t("signin.linkHelp") : t("signin.noBrowser")),
+    h(
+      "div",
+      { class: "signin-link-row" },
+      linkField,
+      btn("signin-copy", t("signin.copyLink"), async () => {
+        if (await copyText(link.url)) toast(t("signin.copied"));
+        else {
+          linkField.focus();
+          linkField.select();
+          toast(t("lic.copyFailed"), "error");
+        }
+      }, { cls: link.opened ? "ghost" : "primary" }),
+    ),
+    link.opened ? null : h("p", { class: "muted small" }, link.detail),
+    h("p", { class: "muted small" }, t("signin.pasteHelp")),
+    h("div", { class: "signin-link-row" }, paste, btn("signin-paste-use", t("signin.pasteButton"), () => void usePaste(), { cls: "ghost" })),
+  );
+}
+
+onSignInLink((l) => {
+  if (!S.signingIn) return;
+  S.signInLink = l;
+  render();
+});
+
 async function signIn() {
   S.signingIn = true;
+  S.signInLink = null;
+  S.signInPasteText = "";
   render();
+  // the event can come before the listener is ready: ask too
+  setTimeout(() => {
+    if (S.signingIn && !S.signInLink)
+      void api.signInLink().then((l) => {
+        if (l && S.signingIn && !S.signInLink) {
+          S.signInLink = l;
+          render();
+        }
+      }).catch(() => {});
+  }, 4000);
   try {
     S.me = await api.signIn();
     S.offline = null;
@@ -263,6 +347,8 @@ async function signIn() {
     if (!/cancel/i.test(errorMessage(e))) toast(errorMessage(e), "error");
   } finally {
     S.signingIn = false;
+    S.signInLink = null;
+    S.signInPasteText = "";
     render();
     focusFirst();
   }

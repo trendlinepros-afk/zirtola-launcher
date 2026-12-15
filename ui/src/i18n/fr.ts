@@ -44,6 +44,13 @@ export const fr: Dict = {
   "signin.button": "Se connecter avec le navigateur",
   "signin.noAccount": "Pas encore de compte ?",
   "signin.createAccount": "Créez-en un sur le site",
+  "signin.linkHelp": "Si votre navigateur ne s'est pas ouvert, copiez ce lien et ouvrez-le dans votre navigateur :",
+  "signin.noBrowser": "Impossible d'ouvrir votre navigateur. Copiez ce lien et ouvrez-le dans votre navigateur pour vous connecter :",
+  "signin.copyLink": "Copier le lien",
+  "signin.copied": "Lien copié",
+  "signin.pasteHelp": "Navigateur sur un autre appareil, ou il indique qu'il ne peut pas se connecter ? Collez ici l'adresse sur laquelle il s'est arrêté :",
+  "signin.pasteButton": "Utiliser cette adresse",
+  "signin.pasteBad": "Ce n'est pas l'adresse de cette connexion. Collez l'adresse complète depuis la barre d'adresse du navigateur.",
   "signin.signedInAs": "Connecté en tant que {name}",
   "signin.offline": "Impossible de joindre Zirtola pour l'instant ({error}).",
 

@@ -44,6 +44,13 @@ export const es: Dict = {
   "signin.button": "Iniciar sesión con el navegador",
   "signin.noAccount": "¿Aún no tienes cuenta?",
   "signin.createAccount": "Créala en la web",
+  "signin.linkHelp": "Si tu navegador no se abrió, copia este enlace y ábrelo en tu navegador:",
+  "signin.noBrowser": "No se pudo abrir tu navegador. Copia este enlace y ábrelo en tu navegador para iniciar sesión:",
+  "signin.copyLink": "Copiar enlace",
+  "signin.copied": "Enlace copiado",
+  "signin.pasteHelp": "¿Navegador en otro dispositivo, o dice que no puede conectar? Pega aquí la dirección en la que terminó:",
+  "signin.pasteButton": "Usar esta dirección",
+  "signin.pasteBad": "Esa no es la dirección de este inicio de sesión. Pega la dirección completa de la barra de direcciones del navegador.",
   "signin.signedInAs": "Sesión iniciada como {name}",
   "signin.offline": "No se puede conectar con Zirtola ahora mismo ({error}).",
 

@@ -44,6 +44,13 @@ export const ja: Dict = {
   "signin.button": "ブラウザでサインイン",
   "signin.noAccount": "アカウントをお持ちでない方",
   "signin.createAccount": "サイトで作成",
+  "signin.linkHelp": "ブラウザーが開かない場合は、このリンクをコピーしてブラウザーで開いてください:",
+  "signin.noBrowser": "ブラウザーを開けませんでした。このリンクをコピーしてブラウザーで開き、サインインしてください:",
+  "signin.copyLink": "リンクをコピー",
+  "signin.copied": "リンクをコピーしました",
+  "signin.pasteHelp": "別の端末のブラウザーを使う場合や、接続できないと表示された場合は、最後に表示されたアドレスをここに貼り付けてください:",
+  "signin.pasteButton": "このアドレスを使う",
+  "signin.pasteBad": "このサインインのアドレスではありません。ブラウザーのアドレスバーのアドレスをすべて貼り付けてください。",
   "signin.signedInAs": "{name} としてサインイン中",
   "signin.offline": "現在 Zirtola に接続できません（{error}）。",
 

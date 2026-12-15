@@ -58,12 +58,21 @@ pub async fn sign_in(app: AppHandle, state: State<'_, AppState>) -> CmdResult<Me
     if let Some(old) = state.login_cancel.lock().unwrap().replace(cancel.clone()) {
         old.cancel();
     }
-    let tokens = auth::sign_in_browser(&state.api, &cfg, cancel)
-        .await
-        .map_err(|e| match e.downcast::<zirtola_core::api::ApiError>() {
-            Ok(api) => CmdError::from(api),
-            Err(e) => sign_in_failed(format!("{e:#}")),
-        })?;
+    let (paste_tx, paste_rx) = tokio::sync::mpsc::unbounded_channel();
+    *state.login_paste.lock().unwrap() = Some(paste_tx);
+    *state.login_link.lock().unwrap() = None;
+    let app2 = app.clone();
+    let on_link = move |link: auth::SignInLink| {
+        *app2.state::<AppState>().login_link.lock().unwrap() = Some(link.clone());
+        let _ = app2.emit("sign-in-link", link);
+    };
+    let result = auth::sign_in_browser(&state.api, &cfg, cancel, on_link, paste_rx).await;
+    *state.login_paste.lock().unwrap() = None;
+    *state.login_link.lock().unwrap() = None;
+    let tokens = result.map_err(|e| match e.downcast::<zirtola_core::api::ApiError>() {
+        Ok(api) => CmdError::from(api),
+        Err(e) => sign_in_failed(format!("{e:#}")),
+    })?;
     let me = state.start_session(tokens).await?;
     crate::playtime::clear_cache();
     tauri::async_runtime::spawn(crate::reports::report_hardware_if_needed(app.clone()));
@@ -82,6 +91,25 @@ fn sign_in_failed(text: String) -> CmdError {
             .map(|why| Msg::new("err.signInIncomplete").var("error", why))
     };
     CmdError { msg, ..CmdError::new("sign_in_failed", text) }
+}
+
+/// The running sign-in's link (None before the browser was asked, or when no sign-in runs): the screen asks for it
+/// as well as listening for `sign-in-link`, so a missed event can't hide the link.
+#[tauri::command]
+pub fn sign_in_link(state: State<'_, AppState>) -> Option<auth::SignInLink> {
+    state.login_link.lock().unwrap().clone()
+}
+
+/// The address the browser ended on, pasted by the player when the browser couldn't reach the launcher (it shows
+/// `http://127.0.0.1:…/callback?code=…`: a browser on another device, or a sandbox). False: it isn't a sign-in
+/// address, or no sign-in is waiting.
+#[tauri::command]
+pub fn sign_in_paste(state: State<'_, AppState>, text: String) -> bool {
+    let Some(query) = auth::parse_pasted_callback(&text) else { return false };
+    match state.login_paste.lock().unwrap().as_ref() {
+        Some(tx) => tx.send(query).is_ok(),
+        None => false,
+    }
 }
 
 #[tauri::command]
@@ -865,7 +893,7 @@ pub fn dismiss_crash(app: AppHandle, id: String) {
 // ---------------------------------------------------------------- misc
 
 #[tauri::command]
-pub fn open_url(url: String) -> CmdResult<()> {
+pub async fn open_url(url: String) -> CmdResult<()> {
     let u = url::Url::parse(&url).map_err(|_| CmdError::new("bad_url", "Invalid link."))?;
     if !matches!(u.scheme(), "https" | "http") {
         return Err(CmdError::new("bad_url", "Only web links can be opened."));
@@ -880,7 +908,11 @@ pub fn open_url(url: String) -> CmdResult<()> {
             format!("Test mode: the browser is switched off (ZIRTOLA_NO_BROWSER). Would open {u}"),
         ));
     }
-    open::that_detached(u.as_str())?;
+    let s = u.to_string();
+    tauri::async_runtime::spawn_blocking(move || crate::browser::open_web(&s))
+        .await
+        .map_err(|e| CmdError::new("open_failed", e.to_string()))?
+        .map_err(|why| CmdError::new("open_failed", format!("Could not open your web browser ({why}). The link: {u}")))?;
     Ok(())
 }
 

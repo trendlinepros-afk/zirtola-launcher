@@ -49,6 +49,13 @@ export const en = {
   "signin.button": "Sign in with your browser",
   "signin.noAccount": "No account yet?",
   "signin.createAccount": "Create one on the website",
+  "signin.linkHelp": "If your browser didn't open, copy this link and open it in your browser:",
+  "signin.noBrowser": "Your browser couldn't be opened. Copy this link and open it in your browser to sign in:",
+  "signin.copyLink": "Copy link",
+  "signin.copied": "Link copied",
+  "signin.pasteHelp": "Browser on another device, or it says it can't connect? Paste the address it ended on here:",
+  "signin.pasteButton": "Use this address",
+  "signin.pasteBad": "That isn't the address of this sign-in. Paste the whole address from your browser's address bar.",
   "signin.signedInAs": "Signed in as {name}",
   "signin.offline": "Can't reach Zirtola right now ({error}).",
 

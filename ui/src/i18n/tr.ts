@@ -44,6 +44,13 @@ export const tr: Dict = {
   "signin.button": "Tarayıcıyla giriş yap",
   "signin.noAccount": "Hesabın yok mu?",
   "signin.createAccount": "Sitede bir hesap oluştur",
+  "signin.linkHelp": "Tarayıcın açılmadıysa bu bağlantıyı kopyalayıp tarayıcında aç:",
+  "signin.noBrowser": "Tarayıcın açılamadı. Giriş yapmak için bu bağlantıyı kopyalayıp tarayıcında aç:",
+  "signin.copyLink": "Bağlantıyı kopyala",
+  "signin.copied": "Bağlantı kopyalandı",
+  "signin.pasteHelp": "Tarayıcı başka bir cihazda mı, ya da bağlanamadığını mı söylüyor? Son kaldığı adresi buraya yapıştır:",
+  "signin.pasteButton": "Bu adresi kullan",
+  "signin.pasteBad": "Bu, bu girişin adresi değil. Tarayıcının adres çubuğundaki adresin tamamını yapıştır.",
   "signin.signedInAs": "{name} olarak giriş yapıldı",
   "signin.offline": "Şu an Zirtola'ya ulaşılamıyor ({error}).",
 

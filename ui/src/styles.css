@@ -86,6 +86,11 @@ h1, h2, h3 { margin: 0; font-weight: 650; letter-spacing: -0.01em; }
 .signin-logo svg { width: 64px; height: 64px; }
 .signin-card h1 { font-size: 26px; margin-top: 8px; }
 .signin-card .btn.primary { margin-top: 10px; }
+.signin-link { display: flex; flex-direction: column; gap: 8px; margin-top: 6px; }
+.signin-link p { margin: 0; }
+.signin-link-row { display: flex; gap: 8px; align-items: center; }
+.signin-link-row input { flex: 1; min-width: 0; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: inherit; font: 12px ui-monospace, monospace; }
+.signin-link-row .btn { white-space: nowrap; margin-top: 0; }
 .waiting { display: flex; align-items: center; gap: 12px; margin-top: 10px; color: var(--muted); }
 .signin-showcase { display: grid; grid-auto-rows: 1fr; gap: 18px; padding: 32px; overflow: hidden; }
 .showcase-card { position: relative; border-radius: 16px; overflow: hidden; border: 1px solid var(--line); min-height: 0; }

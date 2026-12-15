@@ -44,6 +44,13 @@ export const it: Dict = {
   "signin.button": "Accedi con il browser",
   "signin.noAccount": "Non hai ancora un account?",
   "signin.createAccount": "Crealo sul sito",
+  "signin.linkHelp": "Se il browser non si è aperto, copia questo link e aprilo nel browser:",
+  "signin.noBrowser": "Impossibile aprire il browser. Copia questo link e aprilo nel browser per accedere:",
+  "signin.copyLink": "Copia link",
+  "signin.copied": "Link copiato",
+  "signin.pasteHelp": "Browser su un altro dispositivo, o dice che non riesce a connettersi? Incolla qui l'indirizzo su cui si è fermato:",
+  "signin.pasteButton": "Usa questo indirizzo",
+  "signin.pasteBad": "Non è l'indirizzo di questo accesso. Incolla l'indirizzo completo dalla barra degli indirizzi del browser.",
   "signin.signedInAs": "Accesso effettuato come {name}",
   "signin.offline": "Impossibile raggiungere Zirtola in questo momento ({error}).",
 

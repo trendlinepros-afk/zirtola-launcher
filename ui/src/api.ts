@@ -197,6 +197,8 @@ export const api = {
   restoreSession: () => invoke<Me | null>("restore_session"),
   signIn: () => invoke<Me>("sign_in"),
   cancelSignIn: () => invoke<void>("cancel_sign_in"),
+  signInLink: () => invoke<SignInLink | null>("sign_in_link"),
+  signInPaste: (text: string) => invoke<boolean>("sign_in_paste", { text }),
   signOut: () => invoke<void>("sign_out"),
   redeemKey: (key: string) =>
     invoke<{ entitlement: { game_id: string }; game_title: string }>("redeem_key", { key }),
@@ -270,6 +272,18 @@ export interface CrashCandidate {
   detected_at: string;
   /** Windows refused to start the game; exit_code is Windows' error code. */
   launch_failed?: boolean;
+}
+
+/** The running sign-in's link: shown with a Copy button whether or not the browser opened. */
+export interface SignInLink {
+  url: string;
+  opened: boolean;
+  /** how it was opened, or why not (English, for the details line) */
+  detail: string;
+}
+
+export function onSignInLink(cb: (l: SignInLink) => void): Promise<UnlistenFn> {
+  return listen<SignInLink>("sign-in-link", (e) => cb(e.payload));
 }
 
 /** Fired after playtime reached the website (new totals are available). */

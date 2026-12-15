@@ -134,6 +134,9 @@ pub struct AppState {
     pub settings: Mutex<Settings>,
     pub jobs: std::sync::Mutex<HashMap<String, Job>>,
     pub login_cancel: std::sync::Mutex<Option<CancellationToken>>,
+    /// The running sign-in: where a pasted callback address goes, and the link it shows.
+    pub login_paste: std::sync::Mutex<Option<tokio::sync::mpsc::UnboundedSender<String>>>,
+    pub login_link: std::sync::Mutex<Option<crate::auth::SignInLink>>,
     /// Crash reports waiting for the player's decision, by id.
     pub crashes: std::sync::Mutex<HashMap<String, crate::crash::CrashCandidate>>,
     /// Last collected hardware report (for the device label and Settings).
@@ -282,6 +285,8 @@ impl AppState {
             session: Mutex::new(None),
             jobs: std::sync::Mutex::new(HashMap::new()),
             login_cancel: std::sync::Mutex::new(None),
+            login_paste: std::sync::Mutex::new(None),
+            login_link: std::sync::Mutex::new(None),
             crashes: std::sync::Mutex::new(HashMap::new()),
             hardware: std::sync::Mutex::new(None),
         })

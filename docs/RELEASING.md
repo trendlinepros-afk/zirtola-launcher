@@ -178,13 +178,17 @@ What the owner sets up once:
    it should list `linux64` for games that have a live `linux64` build, and the manifest/latest-build routes must
    serve `?platform=linux64` (they already key builds by `manifest.platform`).
 5. A Linux tester (Ubuntu 22.04+ or SteamOS desktop mode) for the first build: install the CI artifact, sign in
-   (browser opens via `xdg-open`), check that `zirtola://` links from the website reach the launcher, install,
+   (the browser opens through xdg-open, gio, $BROWSER or the desktop portal, see `src-tauri/src/browser.rs`; when
+   none works the sign-in screen shows the link with Copy link and a box for the address the browser ended on), check that `zirtola://` links from the website reach the launcher, install,
    verify, play and uninstall a `linux64` build.
 
 Where the Linux launcher keeps its own things: data (settings, installs list, playtime queue)
 `~/.local/share/com.zirtola.launcher/`, the start-up log `~/.local/share/Zirtola Launcher/logs/startup.log`, the
 refresh token in the Secret Service (GNOME Keyring / KWallet) or, when none is running (Steam Deck game mode,
-minimal window managers), `~/.config/Zirtola/launcher/credentials.json` (mode 0600).
+minimal window managers), `~/.config/Zirtola/launcher/credentials.json` (mode 0600). The AppImage registers
+`zirtola://` at every start by writing `~/.local/share/applications/zirtola-launcher-handler.desktop` and the
+`x-scheme-handler/zirtola` default in `~/.config/mimeapps.list` itself (`src-tauri/src/links.rs`; no xdg-utils or
+desktop-file-utils needed). Sign-in never uses `zirtola://`: it returns over `http://127.0.0.1:<port>/callback`.
 
 ## Publishing a game build
 

@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased (fix/linux-signin)
+
+**Signing in**
+- If your web browser can't be opened (seen on Linux), signing in no longer stops with an error. The launcher shows the sign-in link with a Copy link button: open it in your browser and finish signing in there, and the launcher picks it up.
+- Signing in on another device, or your browser says it can't connect after you sign in? Paste the address it ended on into the launcher to finish.
+
+**Linux**
+- The launcher finds your browser on more desktops (xdg-open, gio, your BROWSER setting, the desktop portal, or a common browser), also when it runs as an AppImage.
+- zirtola:// links from the website open the launcher without extra packages (desktop-file-utils / xdg-utils no longer needed).
+
 ## 0.2.19
 
 **Updates**

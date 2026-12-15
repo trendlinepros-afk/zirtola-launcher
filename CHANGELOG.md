@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased (fix/linux-signin)
+## 0.2.20
 
 **Signing in**
 - If your web browser can't be opened (seen on Linux), signing in no longer stops with an error. The launcher shows the sign-in link with a Copy link button: open it in your browser and finish signing in there, and the launcher picks it up.

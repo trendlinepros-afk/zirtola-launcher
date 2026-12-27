@@ -165,6 +165,7 @@ export const pl: Dict = {
   "buy.complete": "Zakup zakończony. Gotowa do instalacji.",
 
   "act.viewLicense": "Pokaż klucz licencyjny",
+  "act.noDownload": "Obecnie nie ma nic do pobrania dla tej gry.",
   "act.installAgain": "Zainstaluj ponownie",
   "act.folderMissing": "Brak folderu instalacji: {path}",
   "act.resumeInstall": "Wznów instalację",
@@ -199,6 +200,7 @@ export const pl: Dict = {
   "shelf.update": "Aktualizacja",
   "shelf.paused": "Wstrzymano",
   "shelf.ready": "Gotowa do instalacji",
+  "shelf.noDownload": "Brak plików",
   "shelf.owned": "{title} (posiadasz)",
   "shelf.notOwned": "{title} (nie posiadasz)",
   "shelf.waitingTip": "Czekamy na zakup",

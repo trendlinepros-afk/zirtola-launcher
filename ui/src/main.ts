@@ -703,13 +703,18 @@ function actions(lg: LibraryGame) {
     );
     return row;
   }
+  const nothing = () => h("span", { class: "muted", "data-id": "no-download" }, t("act.noDownload"));
   if (!inst) {
-    row.append(btn("install", t("common.install"), () => installDialog(lg), { cls: "primary big", icon: icons.download }));
+    row.append(lg.no_download ? nothing() : btn("install", t("common.install"), () => installDialog(lg), { cls: "primary big", icon: icons.download }));
     row.append(btn("license", "", () => void licenseDialog(lg), { cls: "ghost square", icon: icons.key, title: t("act.viewLicense") }));
     if (S.justOwned.has(g.id)) row.append(h("span", { class: "ready-note" }, h("span", { class: "ico", html: icons.check }), t("buy.complete")));
     return row;
   }
   if (inst.folder_missing) {
+    if (lg.no_download) {
+      row.append(nothing(), btn("forget", t("act.remove"), async () => { await api.forget(g.id); await loadLibrary(); }, { cls: "ghost big", icon: icons.trash }));
+      return row;
+    }
     row.append(
       btn("reinstall", t("act.installAgain"), async () => { await api.forget(g.id); await loadLibrary(); installDialog(lg); }, { cls: "primary big", icon: icons.download }),
       h("span", { class: "warn-text" }, t("act.folderMissing", { path: inst.path })),
@@ -717,7 +722,7 @@ function actions(lg: LibraryGame) {
     return row;
   }
   if (!inst.version) {
-    row.append(btn("resume", inst.paused_version ? t("act.resumeInstallVersion", { version: inst.paused_version }) : t("act.resumeInstall"), () => run(() => api.update(g.id)), { cls: "primary big", icon: icons.download }));
+    row.append(lg.no_download ? nothing() : btn("resume", inst.paused_version ? t("act.resumeInstallVersion", { version: inst.paused_version }) : t("act.resumeInstall"), () => run(() => api.update(g.id)), { cls: "primary big", icon: icons.download }));
     row.append(btn("cancel-install", t("act.remove"), () => confirmUninstall(lg), { cls: "ghost big", icon: icons.trash }));
     return row;
   }
@@ -916,15 +921,17 @@ function shelf() {
             ? t("shelf.waiting")
             : !lg.owned
               ? fmt.price(lg.game.price) || t("shelf.locked")
-              : fresh && !lg.install
-                ? t("shelf.newReady")
-                : lg.install?.update_available
-                  ? t("shelf.update")
-                  : lg.install?.version
-                    ? t("common.installed")
-                    : lg.install
-                      ? t("shelf.paused")
-                      : t("shelf.ready");
+              : lg.no_download
+                ? t("shelf.noDownload")
+                : fresh && !lg.install
+                  ? t("shelf.newReady")
+                  : lg.install?.update_available
+                    ? t("shelf.update")
+                    : lg.install?.version
+                      ? t("common.installed")
+                      : lg.install
+                        ? t("shelf.paused")
+                        : t("shelf.ready");
         const state = pending ? "pending" : !lg.owned ? "locked" : fresh ? "owned fresh" : "owned";
         return h(
           "button",

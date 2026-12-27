@@ -175,6 +175,7 @@ export const en = {
 
   // game actions
   "act.viewLicense": "View license key",
+  "act.noDownload": "There's nothing to download for this game right now.",
   "act.installAgain": "Install again",
   "act.folderMissing": "The install folder is missing: {path}",
   "act.resumeInstall": "Resume install",
@@ -211,6 +212,7 @@ export const en = {
   "shelf.update": "Update",
   "shelf.paused": "Paused",
   "shelf.ready": "Ready to install",
+  "shelf.noDownload": "No download",
   "shelf.owned": "{title} (owned)",
   "shelf.notOwned": "{title} (not owned)",
   "shelf.waitingTip": "Waiting for purchase",

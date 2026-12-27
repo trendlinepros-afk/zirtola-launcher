@@ -165,6 +165,7 @@ export const ru: Dict = {
   "buy.complete": "Покупка завершена. Можно устанавливать.",
 
   "act.viewLicense": "Показать лицензионный ключ",
+  "act.noDownload": "Сейчас для этой игры нечего загружать.",
   "act.installAgain": "Установить заново",
   "act.folderMissing": "Папка установки не найдена: {path}",
   "act.resumeInstall": "Продолжить установку",
@@ -199,6 +200,7 @@ export const ru: Dict = {
   "shelf.update": "Обновление",
   "shelf.paused": "На паузе",
   "shelf.ready": "Можно установить",
+  "shelf.noDownload": "Нет загрузки",
   "shelf.owned": "{title} (есть у вас)",
   "shelf.notOwned": "{title} (нет у вас)",
   "shelf.waitingTip": "Ждём покупку",

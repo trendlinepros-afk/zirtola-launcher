@@ -161,6 +161,7 @@ export const de: Dict = {
   "buy.complete": "Kauf abgeschlossen. Bereit zur Installation.",
 
   "act.viewLicense": "Lizenz-Key anzeigen",
+  "act.noDownload": "Für dieses Spiel gibt es derzeit nichts herunterzuladen.",
   "act.installAgain": "Erneut installieren",
   "act.folderMissing": "Der Installationsordner fehlt: {path}",
   "act.resumeInstall": "Installation fortsetzen",
@@ -195,6 +196,7 @@ export const de: Dict = {
   "shelf.update": "Update",
   "shelf.paused": "Pausiert",
   "shelf.ready": "Bereit zur Installation",
+  "shelf.noDownload": "Kein Download",
   "shelf.owned": "{title} (im Besitz)",
   "shelf.notOwned": "{title} (nicht im Besitz)",
   "shelf.waitingTip": "Warte auf Kauf",

@@ -161,6 +161,7 @@ export const zhCN: Dict = {
   "buy.complete": "购买完成。可以安装了。",
 
   "act.viewLicense": "查看许可证密钥",
+  "act.noDownload": "此游戏目前没有可下载的内容。",
   "act.installAgain": "重新安装",
   "act.folderMissing": "找不到安装文件夹：{path}",
   "act.resumeInstall": "继续安装",
@@ -195,6 +196,7 @@ export const zhCN: Dict = {
   "shelf.update": "更新",
   "shelf.paused": "已暂停",
   "shelf.ready": "可以安装",
+  "shelf.noDownload": "无下载内容",
   "shelf.owned": "{title}（已拥有）",
   "shelf.notOwned": "{title}（未拥有）",
   "shelf.waitingTip": "正在等待购买",

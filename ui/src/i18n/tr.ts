@@ -161,6 +161,7 @@ export const tr: Dict = {
   "buy.complete": "Satın alma tamamlandı. Yüklemeye hazır.",
 
   "act.viewLicense": "Lisans anahtarını gör",
+  "act.noDownload": "Şu anda bu oyun için indirilecek bir şey yok.",
   "act.installAgain": "Yeniden yükle",
   "act.folderMissing": "Yükleme klasörü yok: {path}",
   "act.resumeInstall": "Yüklemeye devam et",
@@ -195,6 +196,7 @@ export const tr: Dict = {
   "shelf.update": "Güncelleme",
   "shelf.paused": "Duraklatıldı",
   "shelf.ready": "Yüklemeye hazır",
+  "shelf.noDownload": "İndirme yok",
   "shelf.owned": "{title} (sende var)",
   "shelf.notOwned": "{title} (sende yok)",
   "shelf.waitingTip": "Satın alma bekleniyor",

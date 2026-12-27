@@ -161,6 +161,7 @@ export const ptBR: Dict = {
   "buy.complete": "Compra concluída. Pronto para instalar.",
 
   "act.viewLicense": "Ver chave de licença",
+  "act.noDownload": "No momento, não há nada para baixar deste jogo.",
   "act.installAgain": "Instalar de novo",
   "act.folderMissing": "A pasta de instalação sumiu: {path}",
   "act.resumeInstall": "Retomar instalação",
@@ -195,6 +196,7 @@ export const ptBR: Dict = {
   "shelf.update": "Atualizar",
   "shelf.paused": "Pausado",
   "shelf.ready": "Pronto para instalar",
+  "shelf.noDownload": "Sem download",
   "shelf.owned": "{title} (na sua conta)",
   "shelf.notOwned": "{title} (não está na sua conta)",
   "shelf.waitingTip": "Aguardando compra",

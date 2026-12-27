@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.21
+
+- Small improvements to the library.
+
 ## 0.2.20
 
 **Signing in**

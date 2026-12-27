@@ -113,6 +113,8 @@ export interface LibraryGame {
   branches: string[];
   /** Channel this install follows. */
   branch: string;
+  /** Owned, but there is no build to download on any channel the licence allows. */
+  no_download?: boolean;
   game: CatalogGame;
   owned: boolean;
   entitlement: string | null;

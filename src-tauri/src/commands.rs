@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_updater::UpdaterExt;
 use tokio_util::sync::CancellationToken;
-use zirtola_core::api::{CatalogGame, Me, RedeemResult};
+use zirtola_core::api::{ApiError, Catalog, CatalogGame, Me, RedeemResult, OWN_CATALOG_LIMIT};
 use zirtola_core::install::{self, valid_game_id, Journal};
 
 #[derive(Serialize)]
@@ -179,6 +179,8 @@ pub struct LibraryGame {
     branches: Vec<String>,
     /// Channel this install follows.
     branch: String,
+    /// Owned, but there is no build to download on any channel the licence allows.
+    no_download: bool,
     install: Option<InstallInfo>,
     job: Option<JobKind>,
     /// Active play time (website totals plus runs not sent yet).
@@ -189,9 +191,31 @@ pub struct LibraryGame {
     gold_mined_g: Option<f64>,
 }
 
+/// The public catalogue plus the games in `owned` that only this account sees.
+async fn catalog_for(state: &AppState, owned: &[String]) -> CmdResult<Catalog> {
+    let public = state.api.catalog(None).await?;
+    if public.has_all(owned) {
+        return Ok(public);
+    }
+    // The login is renewed here, outside the time limit: a renewal that is cut
+    // off halfway would lose the new refresh token and sign the player out.
+    let Ok(at) = state.access_token().await else { return Ok(public) };
+    Ok(public.with_owned(owned, state.api.catalog(Some(&at)), OWN_CATALOG_LIMIT).await)
+}
+
+/// The channels a first install looks on, in order (see jobs.rs: stable, then beta).
+fn first_install_channels(licence: &[String]) -> Vec<String> {
+    ["live", "beta"].iter().filter(|b| **b == "live" || licence.iter().any(|l| l == *b)).map(|b| b.to_string()).collect()
+}
+
+/// True only when the website says there is no build on every channel asked. Any
+/// other trouble (offline, server error) leaves the Install button as it is.
+fn nothing_to_download<T>(answers: &[Result<T, ApiError>]) -> bool {
+    !answers.is_empty() && answers.iter().all(|r| matches!(r, Err(ApiError::Api { code, .. }) if code == "no_build"))
+}
+
 #[tauri::command]
 pub async fn library(state: State<'_, AppState>) -> CmdResult<Vec<LibraryGame>> {
-    let catalog = state.api.catalog().await?;
     let signed_in = state.session.lock().await.is_some();
     let ents = if signed_in {
         state
@@ -204,6 +228,8 @@ pub async fn library(state: State<'_, AppState>) -> CmdResult<Vec<LibraryGame>> 
     } else {
         vec![]
     };
+    let owned: Vec<String> = ents.iter().map(|e| e.game_id.clone()).collect();
+    let catalog = catalog_for(&state, &owned).await?;
     // A game installed from a channel the account can no longer use (beta
     // access ended, or a different account signed in) follows stable again,
     // so it keeps getting updates instead of silently checking a channel it
@@ -267,6 +293,7 @@ pub async fn library(state: State<'_, AppState>) -> CmdResult<Vec<LibraryGame>> 
             hours_played: zirtola_core::api::quarter_hours(played.get(&g.id).copied().unwrap_or(0)),
             gold_mined_g: gold.get(&g.id).copied(),
             game: g,
+            no_download: false,
             install,
         });
     }
@@ -295,7 +322,33 @@ pub async fn library(state: State<'_, AppState>) -> CmdResult<Vec<LibraryGame>> 
                 (i, r)
             }
         });
-    for (i, r) in futures::future::join_all(checks).await {
+    // An owned game that isn't installed and lists no stable version: is there
+    // anything to download at all? If not, the page says so instead of Install.
+    let missing = out
+        .iter()
+        .enumerate()
+        .filter(|(_, g)| g.owned && g.game.latest_version.is_none() && !g.install.as_ref().is_some_and(|i| i.version.is_some() && !i.folder_missing))
+        .map(|(i, g)| (i, g.game.id.clone(), first_install_channels(&g.branches)))
+        .collect::<Vec<_>>();
+    // (the login is renewed before the time limit starts, see catalog_for)
+    let at = if missing.is_empty() { None } else { state.access_token().await.ok() };
+    let empty = missing.iter().filter_map(|m| at.as_deref().map(|at| (at, m))).map(|(at, (i, id, channels))| {
+        let api = &state.api;
+        async move {
+            let asked = channels.iter().map(|branch| api.latest_build(at, id, PLATFORM, branch));
+            (*i, nothing_to_download(&futures::future::join_all(asked).await))
+        }
+    });
+    // (side by side, and the second only for a few seconds: it never holds the library up)
+    let (checked, empty) = futures::future::join(
+        futures::future::join_all(checks),
+        tokio::time::timeout(OWN_CATALOG_LIMIT, futures::future::join_all(empty)),
+    )
+    .await;
+    for (i, none) in empty.unwrap_or_default() {
+        out[i].no_download = none;
+    }
+    for (i, r) in checked {
         if let (Ok(latest), Some(inst)) = (r, out[i].install.as_mut()) {
             inst.update_available = inst.version.as_deref() != Some(latest.version.as_str());
             if let (Some(min), Some(v)) = (latest.min_version.as_deref(), inst.version.as_deref()) {
@@ -506,7 +559,7 @@ pub async fn delete_game_saves(state: State<'_, AppState>, game_id: String) -> C
     if !valid_game_id(&game_id) {
         return Err(CmdError::new("bad_game", "Unknown game."));
     }
-    let catalog = state.api.catalog().await?;
+    let catalog = catalog_for(&state, std::slice::from_ref(&game_id)).await?;
     let game = catalog
         .games
         .into_iter()
@@ -822,7 +875,18 @@ pub async fn game_changelog(state: State<'_, AppState>, game_id: String) -> CmdR
             })
             .await;
     }
-    Ok(state.api.changelog(&game_id, &branch, None).await?)
+    let public = state.api.changelog(&game_id, &branch, None).await;
+    // Not a game the website shows everyone: ask again as this account.
+    if matches!(&public, Err(e) if e.status() == Some(404)) && state.session.lock().await.is_some() {
+        return state
+            .authed(|at| {
+                let api = state.api.clone();
+                let (gid, br) = (game_id.clone(), branch.clone());
+                async move { api.changelog(&gid, &br, Some(&at)).await }
+            })
+            .await;
+    }
+    Ok(public?)
 }
 
 /// Release channels a game can follow: stable ("live"), "beta" and "charlie".
@@ -1229,5 +1293,36 @@ mod channel_tests {
         assert!(channel_allowed("beta", &lic(&["live", "beta", "charlie"])));
         // a branch the launcher doesn't know is never followed, even if the licence has it
         assert!(!channel_allowed("internal", &lic(&["live", "internal"])));
+    }
+}
+
+#[cfg(test)]
+mod no_download_tests {
+    use super::{first_install_channels, nothing_to_download};
+    use zirtola_core::api::ApiError;
+
+    fn lic(b: &[&str]) -> Vec<String> {
+        b.iter().map(|s| s.to_string()).collect()
+    }
+
+    fn says(status: u16, code: &str) -> Result<(), ApiError> {
+        Err(ApiError::Api { status, code: code.into(), message: String::new(), details: None })
+    }
+
+    #[test]
+    fn asks_the_channels_a_first_install_would() {
+        assert_eq!(first_install_channels(&lic(&["live"])), ["live"]);
+        assert_eq!(first_install_channels(&lic(&["live", "beta", "charlie"])), ["live", "beta"]);
+        assert_eq!(first_install_channels(&lic(&[])), ["live"]);
+    }
+
+    #[test]
+    fn install_is_hidden_only_when_every_channel_has_no_build() {
+        let none = || says(404, "no_build");
+        assert!(nothing_to_download(&[none()]));
+        assert!(nothing_to_download(&[none(), none()]));
+        assert!(!nothing_to_download(&[none(), Ok(())]), "a beta build only");
+        assert!(!nothing_to_download(&[none(), says(503, "http_503")]), "not sure: Install stays");
+        assert!(!nothing_to_download::<()>(&[]));
     }
 }

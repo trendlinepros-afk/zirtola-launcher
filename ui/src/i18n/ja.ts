@@ -161,6 +161,7 @@ export const ja: Dict = {
   "buy.complete": "購入が完了しました。インストールできます。",
 
   "act.viewLicense": "ライセンスキーを見る",
+  "act.noDownload": "現在、このゲームにダウンロードできるものはありません。",
   "act.installAgain": "再インストール",
   "act.folderMissing": "インストールフォルダがありません: {path}",
   "act.resumeInstall": "インストールを再開",
@@ -195,6 +196,7 @@ export const ja: Dict = {
   "shelf.update": "アップデート",
   "shelf.paused": "一時停止中",
   "shelf.ready": "インストール可能",
+  "shelf.noDownload": "ダウンロードなし",
   "shelf.owned": "{title}（所有）",
   "shelf.notOwned": "{title}（未所有）",
   "shelf.waitingTip": "購入待ち",

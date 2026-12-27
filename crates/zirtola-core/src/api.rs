@@ -127,6 +127,43 @@ pub struct Catalog {
     pub games: Vec<CatalogGame>,
 }
 
+/// How long the account's own catalogue may take before the public one is shown as it is.
+pub const OWN_CATALOG_LIMIT: Duration = Duration::from_secs(5);
+
+impl Catalog {
+    fn has(&self, id: &str) -> bool {
+        self.games.iter().any(|g| g.id == id)
+    }
+
+    /// Whether every game in `ids` is listed.
+    pub fn has_all(&self, ids: &[String]) -> bool {
+        ids.iter().all(|id| self.has(id))
+    }
+
+    /// Adds the games in `owned` that the public catalogue doesn't list, from the
+    /// account's own catalogue (`own`). When nothing is missing `own` is never
+    /// started, so the usual library costs no extra request; when it fails or
+    /// takes longer than `limit`, the public catalogue is used as it is.
+    pub async fn with_owned<E>(
+        mut self,
+        owned: &[String],
+        own: impl std::future::Future<Output = Result<Catalog, E>>,
+        limit: Duration,
+    ) -> Catalog {
+        if self.has_all(owned) {
+            return self;
+        }
+        if let Ok(Ok(more)) = tokio::time::timeout(limit, own).await {
+            for g in more.games {
+                if owned.contains(&g.id) && !self.has(&g.id) {
+                    self.games.push(g);
+                }
+            }
+        }
+        self
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Entitlement {
     pub game_id: String,
@@ -455,8 +492,10 @@ impl ApiClient {
         self.get("/v1/keys", None).await
     }
 
-    pub async fn catalog(&self) -> Result<Catalog, ApiError> {
-        self.get("/v1/catalog", None).await
+    /// The games to show. With an access token the website may add games that
+    /// only this account sees; an older website ignores the token.
+    pub async fn catalog(&self, bearer: Option<&str>) -> Result<Catalog, ApiError> {
+        self.get("/v1/catalog", bearer).await
     }
 
     // ---- OAuth token endpoint (form-encoded per RFC 6749) ----

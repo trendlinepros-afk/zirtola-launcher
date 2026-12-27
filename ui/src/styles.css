@@ -132,6 +132,7 @@ h1, h2, h3 { margin: 0; font-weight: 650; letter-spacing: -0.01em; }
 .pill.early_access { background: rgba(227, 163, 59, .16); border-color: rgba(227, 163, 59, .45); color: var(--gold-2); }
 .pill.in_development { background: rgba(79, 163, 199, .14); border-color: rgba(79, 163, 199, .45); color: #9fd6ec; }
 .actions { display: flex; gap: 10px; margin-top: 14px; flex-wrap: wrap; align-items: center; }
+.go-back { flex-basis: 100%; margin: 0; }
 .ready-note { display: inline-flex; align-items: center; gap: 8px; color: #8fe0b0; font-weight: 600; font-size: 13.5px; }
 .ready-note .ico { display: grid; place-items: center; }
 .waiting-panel { margin-top: 14px; display: flex; align-items: center; gap: 14px; padding: 14px 16px; border-radius: 14px; background: rgba(18, 22, 28, .82); border: 1px solid #5a4318; backdrop-filter: blur(10px); max-width: 680px; }
@@ -344,6 +345,7 @@ textarea.text.comment { width: 100%; height: auto; padding: 10px 12px; resize: v
 
 /* ---------------------------------------------------------------- stats panel (hero) */
 .stats-panel { position: relative; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin-top: 8px; max-width: 620px; border-radius: var(--radius); background: rgba(13, 16, 20, .62); border: 1px solid rgba(255, 255, 255, .1); backdrop-filter: blur(10px); box-shadow: 0 18px 40px -24px rgba(0, 0, 0, .9), inset 0 1px 0 rgba(255, 255, 255, .05); overflow: hidden; }
+.stats-panel.hours-only { grid-template-columns: 1fr; width: fit-content; min-width: 220px; } /* a game without gold */
 .stats-panel::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 2px; background: linear-gradient(90deg, var(--accent, var(--gold)), transparent 85%); opacity: .9; }
 .stat { display: flex; flex-direction: column; gap: 3px; padding: 14px 18px 13px; min-width: 0; }
 .stat + .stat { border-left: 1px solid rgba(255, 255, 255, .08); }

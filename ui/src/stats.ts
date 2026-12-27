@@ -46,6 +46,11 @@ export function statsFor(s: PlayerStats | null | undefined, gameId: string): Pla
   };
 }
 
+/** Whether the panel shows gold: always for Dirt Digger, for another game only once the website reports some. */
+export function showsGold(s: PlayerGameStats): boolean {
+  return s.game_id === "dirt-simulator" || [s.rags, s.sandbox].some((m) => num(m.gold_recovered_g) > 0 || num(m.gold_mined_g) > 0) || s.rags.runs > 0;
+}
+
 /** Hours as the website gives them (quarter hours): "0", "5.25", "1,204.5". */
 export function hoursValue(h: number): string {
   const v = num(h);

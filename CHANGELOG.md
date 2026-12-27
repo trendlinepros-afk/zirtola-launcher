@@ -3,6 +3,7 @@
 ## 0.2.21
 
 - Small improvements to the library.
+- When the version on offer is older than the one you have, the button now says "Go back" and warns that newer saves may not open.
 
 ## 0.2.20
 

@@ -1,7 +1,7 @@
 // npm run test:ui
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { PromptMemo, entriesBetween, gamePromptKind, requiredGameText, requiredLauncherText } from "./updates";
+import { PromptMemo, entriesBetween, gamePromptKind, goesBack, requiredGameText, requiredLauncherText } from "./updates";
 
 const e = (version: string, mandatory = false) => ({ version, released_at: "2026-10-01T00:00:00Z", notes: `Notes ${version}`, mandatory });
 
@@ -35,4 +35,12 @@ test("optional prompts show once per version per session; required ones every ti
   assert.equal(m.shouldShow("dirt", "1.3.0", false), true, "a newer version is offered again");
   assert.equal(m.shouldShow("dirt", "1.3.0", true), true);
   assert.equal(m.shouldShow("dirt", "1.3.0", true), true);
+});
+
+test("an older version on offer is a way back, not an update", () => {
+  assert.equal(goesBack("0.5.10", "0.5.9"), true, "numeric, not text, comparison");
+  assert.equal(goesBack("0.5.9", "0.5.10"), false);
+  assert.equal(goesBack("0.5.9", "0.5.9"), false);
+  assert.equal(goesBack("0.5.9", "0.5.9-beta.1"), true);
+  for (const [a, b] of [[null, "0.5.9"], ["0.5.9", null], [undefined, undefined]] as const) assert.equal(goesBack(a, b), false);
 });

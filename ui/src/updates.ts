@@ -38,6 +38,11 @@ export interface InstallState {
   required_reason?: string | null;
 }
 
+/** The version on offer is older than the installed one: the button takes the player back, it isn't an update. */
+export function goesBack(installed: string | null | undefined, offered: string | null | undefined): boolean {
+  return Boolean(installed && offered) && compareVersions(offered!, installed!) < 0;
+}
+
 export type PromptKind = "required" | "optional" | null;
 
 export function gamePromptKind(inst: InstallState | null | undefined): PromptKind {

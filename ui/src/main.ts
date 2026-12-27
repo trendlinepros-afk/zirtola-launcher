@@ -32,11 +32,11 @@ import { buyUrl, giftUrl, openLink, ordersUrl, storeUrl } from "./links";
 import { launchBlocked, reportTitle, type LaunchHelp } from "./launch-help";
 import { belowMinimum, needsRecheck, runStartupChecks } from "./startup";
 import { MULTIPLAYER_GAMES, statusLabel, badgeCount, hostLine, joinLinkInvite, newIncoming, statusText, type Friend, type FriendsList, type GameInvite, type Inbox } from "./friends";
-import { PromptMemo, entriesBetween, gamePromptKind, requiredGameText, requiredLauncherText } from "./updates";
+import { PromptMemo, entriesBetween, gamePromptKind, goesBack, requiredGameText, requiredLauncherText } from "./updates";
 import { parseNotes } from "./notes";
 import { channelOptions, channelPill, currentChannel, switchedText } from "./channels";
 import { blocking, installable, installLine, itemText, playBlockedReason } from "./requirements";
-import { gramsValue, hoursValue, ouncesValue, ragsNote, statsFor, type PlayerStats } from "./stats";
+import { gramsValue, hoursValue, ouncesValue, ragsNote, showsGold, statsFor, type PlayerStats } from "./stats";
 import { createAssistantPanel } from "./assistant-panel";
 import { DEFAULT_LOCALE, LOCALES, date, getLocale, normalizeLocale, setLocale, shortDate, t, tIn, tn, type Key, type Locale } from "./i18n";
 
@@ -481,7 +481,7 @@ function hero(lg: LibraryGame) {
   // (hours and gold are in the stats panel; a game without career stats keeps its hours on this line)
   if (S.me && !showStats && lg.hours_played > 0) meta.push(fmt.hoursPlayed(lg.hours_played));
   if (inst?.version) meta.push(t("lib.installedVersion", { version: inst.version }));
-  if (inst?.update_available && inst.latest_version) meta.push(t(inst.update_required ? "lib.updateRequiredMeta" : "lib.updateAvailableMeta", { version: inst.latest_version }));
+  if (inst?.update_available && inst.latest_version) meta.push(t(inst.update_required ? "lib.updateRequiredMeta" : goesBack(inst.version, inst.latest_version) ? "upd.olderOffered" : "lib.updateAvailableMeta", { version: inst.latest_version }));
   if (!inst && g.install_size) meta.push(t("lib.downloadSize", { size: fmt.bytes(g.install_size) }));
   if (lg.entitlement) meta.push(lg.entitlement === "purchase" ? t("lib.purchased") : lg.entitlement === "key" ? t("lib.keyRedeemed") : t("lib.granted"));
 
@@ -507,7 +507,9 @@ function hero(lg: LibraryGame) {
                 title: inst.update_required ? requiredGameText(g.title, inst) : t("lib.seeWhatsNew"),
                 onclick: () => void gameUpdatePrompt(lg, { force: true }),
               },
-              `${inst.update_required ? t("lib.requiredUpdate") : t("lib.updateAvailable")}${inst.latest_version ? ` · ${inst.latest_version}` : ""} · ${t("lib.whatsNew")}`,
+              goesBack(inst.version, inst.latest_version) && !inst.update_required
+                ? t("act.goBackTo", { version: inst.latest_version ?? "" })
+                : `${inst.update_required ? t("lib.requiredUpdate") : t("lib.updateAvailable")}${inst.latest_version ? ` · ${inst.latest_version}` : ""} · ${t("lib.whatsNew")}`,
             )
           : null,
       ),
@@ -541,18 +543,18 @@ function statsPanel(lg: LibraryGame) {
   const gold = (g: number) => (known ? gramsValue(g) : "—");
   return h(
     "div",
-    { class: `stats-panel ${S.statsLoading && !known ? "loading" : ""}`, "data-id": "stats-panel" },
+    { class: `stats-panel ${showsGold(s) ? "" : "hours-only"} ${S.statsLoading && !known ? "loading" : ""}`, "data-id": "stats-panel" },
     tile("hours", t("stats.hours"), hoursValue(hours), s.last_played_at ? t("stats.lastPlayed", { date: shortDate(s.last_played_at) }) : t("stats.countedWhilePlaying"), {
       title: t("stats.hoursTip"),
     }),
-    tile("rags-gold", t("stats.ragsGold"), gold(s.rags.gold_recovered_g), known ? `${ouncesValue(s.rags.gold_recovered_ozt)}  ·  ${ragsNote(s.rags)}` : " ", {
+    showsGold(s) ? tile("rags-gold", t("stats.ragsGold"), gold(s.rags.gold_recovered_g), known ? `${ouncesValue(s.rags.gold_recovered_ozt)}  ·  ${ragsNote(s.rags)}` : " ", {
       cls: "gold",
       title: t("stats.ragsTip"),
-    }),
-    tile("sandbox-gold", t("stats.sandboxGold"), gold(s.sandbox.gold_recovered_g), known ? ouncesValue(s.sandbox.gold_recovered_ozt) : " ", {
+    }) : null,
+    showsGold(s) ? tile("sandbox-gold", t("stats.sandboxGold"), gold(s.sandbox.gold_recovered_g), known ? ouncesValue(s.sandbox.gold_recovered_ozt) : " ", {
       cls: "gold",
       title: t("stats.sandboxTip"),
-    }),
+    }) : null,
     S.statsError ? h("span", { class: "stats-stale" }, known ? t("stats.stale") : t("stats.failed")) : null,
   );
 }
@@ -727,7 +729,10 @@ function actions(lg: LibraryGame) {
     return row;
   }
   if (inst.update_available || inst.paused_version) {
-    const label = inst.paused_version ? t("act.resumeUpdate", { version: inst.paused_version }) : t("act.updateTo", { version: inst.latest_version ?? "" });
+    const offered = inst.paused_version ?? inst.latest_version;
+    const back = goesBack(inst.version, offered);
+    const label = back ? t("act.goBackTo", { version: offered ?? "" }) : inst.paused_version ? t("act.resumeUpdate", { version: inst.paused_version }) : t("act.updateTo", { version: inst.latest_version ?? "" });
+    if (back) row.append(h("p", { class: "muted go-back", "data-id": "go-back-note" }, t("upd.olderSaves", { version: inst.version })));
     row.append(btn("update", label, () => run(() => api.update(g.id)), { cls: "primary big", icon: icons.update }));
     row.append(...playButton(g, "ghost big", inst.update_required ? requiredGameText(g.title, inst) : null));
   } else {
@@ -926,7 +931,7 @@ function shelf() {
                 : fresh && !lg.install
                   ? t("shelf.newReady")
                   : lg.install?.update_available
-                    ? t("shelf.update")
+                    ? goesBack(lg.install.version, lg.install.latest_version) ? t("upd.goBack") : t("shelf.update")
                     : lg.install?.version
                       ? t("common.installed")
                       : lg.install
@@ -1283,19 +1288,19 @@ function changelogList(entries: NoteEntry[]) {
   );
 }
 
-function updateWindow(o: { id: string; title: string; required: boolean; reason: string | null; intro: string; entries: NoteEntry[]; onUpdate: () => unknown }): Promise<void> {
+function updateWindow(o: { id: string; title: string; required: boolean; reason: string | null; intro: string; entries: NoteEntry[]; back?: boolean; onUpdate: () => unknown }): Promise<void> {
   return new Promise((resolve) => {
     const content = h(
       "div",
       { class: "update-prompt" },
       o.required && o.reason ? h("div", { class: "required-banner", "data-id": "required-reason" }, h("span", { class: "ico", html: icons.update }), h("span", {}, o.reason)) : null,
       h("p", { class: "muted" }, o.intro),
-      o.entries.length ? changelogList(o.entries) : h("p", { class: "muted" }, t("upd.noNotes")),
+      o.entries.length ? changelogList(o.entries) : o.back ? null : h("p", { class: "muted" }, t("upd.noNotes")),
       h(
         "div",
         { class: "modal-actions" },
         o.required ? null : btn("update-later", t("upd.later"), () => close(), { cls: "ghost" }),
-        btn("update-now", t("upd.now"), () => { close(); void o.onUpdate(); }, { cls: "primary", icon: icons.update }),
+        btn("update-now", t(o.back ? "upd.goBack" : "upd.now"), () => { close(); void o.onUpdate(); }, { cls: "primary", icon: icons.update }),
       ),
     );
     const close = modal(o.title, content, { locked: o.required, id: o.id, onClose: resolve });
@@ -1316,13 +1321,15 @@ async function gameUpdatePrompt(lg: LibraryGame, opts: { force?: boolean; requir
     /* the window still offers the update */
   }
   const required = kind === "required";
+  const back = goesBack(inst.version, inst.latest_version);
   await updateWindow({
     id: `game-update-${lg.game.id}`,
-    title: required ? t("upd.gameRequiredTitle", { title: lg.game.title }) : t("upd.gameAvailableTitle", { title: lg.game.title, version: inst.latest_version }),
+    title: required ? t("upd.gameRequiredTitle", { title: lg.game.title }) : back ? `${lg.game.title}: ${t("act.goBackTo", { version: inst.latest_version })}` : t("upd.gameAvailableTitle", { title: lg.game.title, version: inst.latest_version }),
     required,
     reason: required ? (opts.requiredMessage ?? requiredGameText(lg.game.title, inst)) : null,
-    intro: `${t("upd.youHave", { version: inst.version })} ${entries.length > 1 ? tn("upd.changedSince", entries.length) : t("upd.whatsNew")} ${t("upd.savesKept")}`,
+    intro: back ? `${t("upd.youHave", { version: inst.version })} ${t("upd.olderSaves", { version: inst.version })}` : `${t("upd.youHave", { version: inst.version })} ${entries.length > 1 ? tn("upd.changedSince", entries.length) : t("upd.whatsNew")} ${t("upd.savesKept")}`,
     entries,
+    back,
     onUpdate: () => run(() => api.update(lg.game.id)),
   });
 }

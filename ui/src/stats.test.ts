@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { gramsValue, hoursValue, ouncesValue, ragsNote, statsFor, type PlayerStats } from "./stats";
+import { gramsValue, hoursValue, ouncesValue, ragsNote, showsGold, statsFor, type PlayerStats } from "./stats";
 
 const answer: PlayerStats = {
   hours_step: 0.25,
@@ -63,4 +63,13 @@ test("the Rags to Riches note names the current run", () => {
   assert.equal(ragsNote(statsFor(answer, "dirt-simulator").rags), "2.25 g this run");
   assert.equal(ragsNote(statsFor(null, "x").rags), "No run yet");
   assert.equal(ragsNote({ ...statsFor(null, "x").rags, runs: 3 }), "Over 3 runs");
+});
+
+test("gold shows for Dirt Digger always, for another game only once it reports some", () => {
+  assert.equal(showsGold(statsFor(answer, "dirt-simulator")), true);
+  assert.equal(showsGold(statsFor(null, "dirt-simulator")), true, "also before the first answer, and with nothing yet");
+  assert.equal(showsGold(statsFor(answer, "other-sample")), false);
+  assert.equal(showsGold(statsFor(null, "other-sample")), false);
+  const other = { ...answer, games: [{ ...answer.games[0]!, game_id: "other-sample" }] };
+  assert.equal(showsGold(statsFor(other, "other-sample")), true);
 });

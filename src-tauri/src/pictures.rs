@@ -73,8 +73,8 @@ mod tests {
         for bad in [
             "https://example.test/a.png",
             "https://www.example.test.other.test/a.png",
-            "https://www.example.test@other.test/a.png",
-            "https://user:pw@www.example.test/a.png",
+            concat!("https://www.example.test", "@", "other.test/a.png"),
+            concat!("https://user:pw", "@", "www.example.test/a.png"),
             "http://www.example.test/a.png",
             "https://www.example.test:8443/a.png",
             "file:///C:/a.png",

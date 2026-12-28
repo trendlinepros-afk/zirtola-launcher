@@ -6360,6 +6360,7 @@ name = "zirtola-launcher"
 version = "0.2.21"
 dependencies = [
  "anyhow",
+ "base64 0.22.1",
  "chrono",
  "futures",
  "keyring",

@@ -32,6 +32,7 @@ import { buyUrl, giftUrl, openLink, ordersUrl, storeUrl } from "./links";
 import { launchBlocked, reportTitle, type LaunchHelp } from "./launch-help";
 import { belowMinimum, needsRecheck, runStartupChecks } from "./startup";
 import { MULTIPLAYER_GAMES, statusLabel, badgeCount, hostLine, joinLinkInvite, newIncoming, statusText, type Friend, type FriendsList, type GameInvite, type Inbox } from "./friends";
+import { Pictures, fitted } from "./pictures";
 import { PromptMemo, entriesBetween, gamePromptKind, goesBack, requiredGameText, requiredLauncherText } from "./updates";
 import { parseNotes } from "./notes";
 import { channelOptions, channelPill, currentChannel, switchedText } from "./channels";
@@ -472,6 +473,27 @@ function libraryView() {
   return h("div", { class: "library" }, note, hero(g), shelf());
 }
 
+// The website's picture of a game the launcher has no art of its own for (pictures.ts), else the drawn art.
+const pictures = new Pictures({ fetch: api.gamePicture, shrink: shrinkPicture, changed: () => render() });
+
+function gameArt(cls: string, g: CatalogGame) {
+  const src = pictures.show(g.id, g.art.cover_url);
+  return src ? h("div", { class: cls }, h("img", { src, alt: "" })) : h("div", { class: cls, html: keyArt(g.id, g.art.accent, g.title) });
+}
+
+async function shrinkPicture(data: string): Promise<string> {
+  const img = new Image();
+  img.src = data;
+  await img.decode();
+  const size = fitted(img.naturalWidth, img.naturalHeight);
+  if (!size) throw new Error("picture size");
+  const c = document.createElement("canvas");
+  c.width = size.w;
+  c.height = size.h;
+  c.getContext("2d")!.drawImage(img, 0, 0, size.w, size.h);
+  return c.toDataURL("image/jpeg", 0.88);
+}
+
 function hero(lg: LibraryGame) {
   const g = lg.game;
   const p = S.progress.get(g.id);
@@ -488,7 +510,7 @@ function hero(lg: LibraryGame) {
   return h(
     "section",
     { class: "hero", style: `--accent:${g.art.accent}` },
-    h("div", { class: "hero-art", html: keyArt(g.id, g.art.accent, g.title) }),
+    gameArt("hero-art", g),
     h("div", { class: "hero-shade" }),
     h(
       "div",
@@ -948,7 +970,7 @@ function shelf() {
             title: lg.owned ? t("shelf.owned", { title: lg.game.title }) : t("shelf.notOwned", { title: lg.game.title }),
             onclick: () => { S.selected = lg.game.id; render(); },
           },
-          h("div", { class: "art", html: keyArt(lg.game.id, lg.game.art.accent, lg.game.title) }),
+          gameArt("art", lg.game),
           !lg.owned ? h("span", { class: "lock", html: pending ? icons.update : icons.lock, title: pending ? t("shelf.waitingTip") : t("shelf.notOwnedTip") }) : null,
           lg.owned ? h("span", { class: "owned-tick", html: icons.check, title: t("shelf.ownedTip") }) : null,
           h("div", { class: "card-text" }, h("strong", {}, lg.game.title), h("span", { class: "badge" }, badge)),

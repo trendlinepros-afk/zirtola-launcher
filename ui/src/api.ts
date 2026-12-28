@@ -198,6 +198,7 @@ export const api = {
   appInfo: () => invoke<AppInfo>("app_info"),
   restoreSession: () => invoke<Me | null>("restore_session"),
   signIn: () => invoke<Me>("sign_in"),
+  gamePicture: (url: string) => invoke<string>("game_picture", { url }),
   cancelSignIn: () => invoke<void>("cancel_sign_in"),
   signInLink: () => invoke<SignInLink | null>("sign_in_link"),
   signInPaste: (text: string) => invoke<boolean>("sign_in_paste", { text }),

@@ -13,6 +13,7 @@ mod hardware;
 mod jobs;
 mod language;
 mod paths;
+mod pictures;
 mod playtime;
 mod prereqs;
 mod reports;
@@ -148,6 +149,7 @@ pub fn run() {
             commands::sign_out,
             commands::redeem_key,
             commands::library,
+            commands::game_picture,
             commands::suggest_install_dir,
             commands::pick_folder,
             commands::disk_info,

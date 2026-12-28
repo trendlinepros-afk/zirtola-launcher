@@ -383,6 +383,17 @@ fn folder_name(title: &str) -> String {
     }
 }
 
+/// A game's picture from the website (pictures.rs). The library works without it.
+#[tauri::command]
+pub async fn game_picture(state: State<'_, AppState>, url: String) -> CmdResult<String> {
+    crate::pictures::fetch(state.api.base(), &url)
+        .await
+        .map_err(|e| {
+            log::warn!("no game picture: {e}");
+            CmdError::new("no_picture", e)
+        })
+}
+
 #[tauri::command]
 pub async fn suggest_install_dir(
     state: State<'_, AppState>,

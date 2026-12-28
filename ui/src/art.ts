@@ -119,6 +119,11 @@ function fallback(accent: string, title: string): string {
 </svg>`;
 }
 
+/** Whether the launcher draws this game's own art (else a scene in its accent colour, or the website's picture). */
+export function hasOwnArt(id: string): boolean {
+  return ["dirt-simulator", "dirt-digger", "alaskan-bush-simulator", "bush-pilot"].includes(id);
+}
+
 export function keyArt(id: string, accent: string, title: string): string {
   if (id === "dirt-simulator" || id === "dirt-digger") return dirtDigger;
   if (id === "alaskan-bush-simulator" || id === "bush-pilot") return bushPilot;

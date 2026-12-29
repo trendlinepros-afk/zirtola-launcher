@@ -537,7 +537,7 @@ function hero(lg: LibraryGame) {
       ),
       h("h1", {}, g.title),
       h("p", { class: "tagline" }, g.tagline),
-      h("p", { class: "desc" }, g.description),
+      h("p", { class: "desc" }, fmt.summary(g.description)),
       meta.length ? h("p", { class: "meta" }, meta.join("  ·  ")) : null,
       showStats ? statsPanel(lg) : null,
       requirementsLine(g),
@@ -937,7 +937,7 @@ function shelf() {
     h("h2", {}, t("shelf.games")),
     h(
       "div",
-      { class: "shelf-row" },
+      { class: "shelf-row", style: `--cols:${Math.min(6, Math.max(4, S.library.length))}` },
       ...S.library.map((lg) => {
         const p = S.progress.get(lg.game.id);
         const pending = !lg.owned && S.pending.has(lg.game.id);

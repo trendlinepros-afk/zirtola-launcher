@@ -102,3 +102,13 @@ export function initials(name: string): string {
     .map((w) => w[0]!.toUpperCase())
     .join("");
 }
+
+/** A game's short text for the library: the website's description up to its first heading ("## Gold mining on Claim 1"
+ *  opens the long part, which belongs to the store page), without Markdown's bold marks. */
+export function summary(description: string): string {
+  const lines = description.split(/\r?\n/);
+  const start = lines.findIndex((l) => l.trim() && !/^\s*#/.test(l));
+  if (start < 0) return "";
+  const end = lines.findIndex((l, i) => i > start && /^\s*#{1,6}\s/.test(l));
+  return lines.slice(start, end < 0 ? undefined : end).join("\n").replace(/\*\*/g, "").trim();
+}

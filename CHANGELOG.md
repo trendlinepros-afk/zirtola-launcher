@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.22
+
+- Library: all your games now stay in view at the bottom of the window, without scrolling.
+- Crash reports can now include the graphics driver's own crash file, which helps us find the cause of graphics crashes.
+
 ## 0.2.21
 
 - Small improvements to the library.

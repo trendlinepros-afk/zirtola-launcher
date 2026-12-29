@@ -154,7 +154,7 @@ When a game the launcher started exits with a non-zero code or leaves a new
 Unreal crash folder (`%LOCALAPPDATA%\<Project>\Saved\Crashes\UECC-Windows-*`,
 or `<install>\<Project>\Saved\Crashes`), the launcher asks the player whether to
 send a report (with an optional comment). It zips the log, `CrashContext.runtime-xml`
-and the minidump (size-capped) and uploads them with the game version, build id,
+the minidump and, after a GPU crash, the graphics driver's `.nv-gpudmp` (size-capped) and uploads them with the game version, build id,
 device id and, if the player shares it, the hardware summary. At start-up it also
 offers recent crash folders it has not asked about yet (for example a crash while
 the launcher was closed). Players can turn the prompt off in Settings → Privacy.

@@ -348,7 +348,8 @@ No serial numbers, MAC addresses, user or computer names, or file paths. → `{ 
 ### `POST {base}/v1/crashes`
 
 `multipart/form-data` with `metadata` (JSON) and `file` (zip of the Unreal crash
-folder: `*.log` (last 8 MB), `CrashContext.runtime-xml`, `*.dmp` up to 40 MB;
+folder: `*.log` (last 8 MB), `CrashContext.runtime-xml`, `*.dmp` up to 40 MB,
+and the graphics driver's `*.nv-gpudmp` of a GPU crash up to 40 MB if there is room left;
 total under 48 MB). Sent only after the player clicks "Send report".
 
 ```json

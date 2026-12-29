@@ -279,8 +279,15 @@ pub fn zip_crash_dir_with_log(dir: &Path, game_log: Option<&Path>) -> anyhow::Re
     Ok(out.into_inner())
 }
 
+/// The graphics driver's own dump of a GPU crash (NVIDIA Aftermath), which UE puts in the crash folder.
+fn is_gpu_dump(name: &str) -> bool {
+    name.to_ascii_lowercase().ends_with(".nv-gpudmp")
+}
+
 /// Zip the crash folder: logs (last 8 MB), crash context and other small text
-/// files, and the minidump if it is under 40 MB. Total stays under 48 MB.
+/// files, and the minidump and GPU dump if each is under 40 MB. Total stays under
+/// 48 MB. The GPU dump goes in last and only into the room that is left, so it
+/// never pushes out the log, the crash context or the minidump.
 pub fn zip_crash_dir(dir: &Path) -> anyhow::Result<Vec<u8>> {
     let mut buf = std::io::Cursor::new(Vec::new());
     {
@@ -288,11 +295,16 @@ pub fn zip_crash_dir(dir: &Path) -> anyhow::Result<Vec<u8>> {
         let opts = zip::write::SimpleFileOptions::default()
             .compression_method(zip::CompressionMethod::Deflated);
         let mut total = 0u64;
-        for f in files_of(dir) {
+        let (gpu, mut files): (Vec<_>, Vec<_>) = files_of(dir).into_iter().partition(|f| is_gpu_dump(&f.name));
+        // (a folder without a log gets the game's own log added afterwards: keep room for it)
+        let has_log = files.iter().any(|f| f.name.to_ascii_lowercase().ends_with(".log"));
+        let gpu_room = if has_log { MAX_ZIP_BYTES } else { MAX_ZIP_BYTES - MAX_LOG_BYTES };
+        files.extend(gpu);
+        for f in files {
             let lower = f.name.to_ascii_lowercase();
             let (limit, tail) = if lower.ends_with(".log") {
                 (MAX_LOG_BYTES, true)
-            } else if lower.ends_with(".dmp") {
+            } else if lower.ends_with(".dmp") || is_gpu_dump(&lower) {
                 (MAX_DUMP_BYTES, false)
             } else if lower.ends_with(".xml")
                 || lower.ends_with(".runtime-xml")
@@ -307,7 +319,8 @@ pub fn zip_crash_dir(dir: &Path) -> anyhow::Result<Vec<u8>> {
                 continue; // too big a dump: skip rather than truncate a binary
             }
             let take = f.size.min(limit);
-            if total + take > MAX_ZIP_BYTES {
+            let room = if is_gpu_dump(&lower) { gpu_room } else { MAX_ZIP_BYTES };
+            if total + take > room {
                 continue;
             }
             let mut file = std::fs::File::open(dir.join(&f.name))?;
@@ -510,6 +523,52 @@ mod tests {
         let p = d.join(name);
         std::fs::write(&p, text).unwrap();
         p
+    }
+
+    /// A file of `mb` megabytes of zeros.
+    fn sized(dir: &Path, name: &str, mb: u64) {
+        std::fs::File::create(dir.join(name)).unwrap().set_len(mb * 1024 * 1024).unwrap();
+    }
+
+    fn names(zip: Vec<u8>) -> Vec<String> {
+        let mut r = zip::ZipArchive::new(std::io::Cursor::new(zip)).unwrap();
+        (0..r.len()).map(|i| r.by_index(i).unwrap().name().to_string()).collect()
+    }
+
+    #[test]
+    fn the_gpu_dump_goes_along_in_the_room_that_is_left() {
+        const GPU: &str = "D3D12.0.2026.12.29-09.00.00.nv-gpudmp";
+        let crash = |dump_mb: u64, gpu_mb: u64, with_log: bool| {
+            let d = tempfile::tempdir().unwrap();
+            std::fs::write(d.path().join("CrashContext.runtime-xml"), "<x/>").unwrap();
+            if with_log {
+                std::fs::write(d.path().join("Game.log"), "log").unwrap();
+            }
+            sized(d.path(), "UEMinidump.dmp", dump_mb);
+            sized(d.path(), GPU, gpu_mb);
+            d
+        };
+        let has = |v: &[String], n: &str| v.iter().any(|x| x == n);
+
+        // the usual sizes: everything goes along
+        let v = names(zip_crash_dir(crash(1, 5, true).path()).unwrap());
+        assert_eq!(v.len(), 4, "{v:?}");
+        assert!(has(&v, GPU));
+
+        // no room for both: the GPU dump stays out, although its name comes first
+        let v = names(zip_crash_dir(crash(30, 30, true).path()).unwrap());
+        assert!(has(&v, "UEMinidump.dmp") && has(&v, "Game.log") && has(&v, "CrashContext.runtime-xml"), "{v:?}");
+        assert!(!has(&v, GPU), "{v:?}");
+
+        // over the size limit for a dump
+        assert!(!has(&names(zip_crash_dir(crash(1, 41, true).path()).unwrap()), GPU));
+
+        // no log in the folder: room is kept for the game's own, which is added afterwards
+        let game_log = log("own.log", "the game's log");
+        let v = names(zip_crash_dir_with_log(crash(5, 37, false).path(), Some(&game_log)).unwrap());
+        assert!(has(&v, "own.log") && has(&v, "UEMinidump.dmp") && !has(&v, GPU), "{v:?}");
+        let v = names(zip_crash_dir_with_log(crash(5, 30, false).path(), Some(&game_log)).unwrap());
+        assert!(has(&v, "own.log") && has(&v, GPU), "{v:?}");
     }
 
     #[test]

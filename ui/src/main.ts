@@ -38,6 +38,7 @@ import { parseNotes } from "./notes";
 import { channelOptions, channelPill, currentChannel, switchedText } from "./channels";
 import { blocking, installable, installLine, itemText, playBlockedReason } from "./requirements";
 import { gramsValue, hoursValue, ouncesValue, ragsNote, showsGold, statsFor, type PlayerStats } from "./stats";
+import { caretOf, draftAfterSend, restoreCaret } from "./typing";
 import { createAssistantPanel } from "./assistant-panel";
 import { DEFAULT_LOCALE, LOCALES, date, getLocale, normalizeLocale, setLocale, shortDate, t, tIn, tn, type Key, type Locale } from "./i18n";
 
@@ -87,6 +88,8 @@ const S = {
   inbox: null as Inbox | null,
   invitesSeen: new Set<string>(),
   friendsError: null as string | null,
+  // The username being typed on the friends page (the page redraws every 15 s), until it is sent or cleared.
+  friendName: "",
   // The stats panel (GET /v1/me/stats): the website's answer, and whether it's being fetched / couldn't be.
   stats: null as PlayerStats | null,
   statsLoading: false,
@@ -130,12 +133,13 @@ const app = document.getElementById("app")!;
 let lastRefresh = Date.now();
 
 function render() {
-  const focused = (document.activeElement as HTMLElement | null)?.dataset?.id;
+  const focused = caretOf(document.activeElement);
   const inModal = !!document.querySelector(".modal-backdrop");
   app.replaceChildren(...([titlebar(), body(), hints()].filter(Boolean) as Node[]));
   if (!inModal && focused) {
-    const el = app.querySelector<HTMLElement>(`[data-id="${CSS.escape(focused)}"]`);
+    const el = app.querySelector<HTMLElement>(`[data-id="${CSS.escape(focused.id)}"]`);
     el?.focus({ preventScroll: true });
+    restoreCaret(el, focused);
   }
 }
 
@@ -287,7 +291,7 @@ async function copyText(text: string): Promise<boolean> {
 function signInLinkBox(link: SignInLink) {
   const linkField = h("input", { class: "signin-link-url", id: "signin-link-url", type: "text", readonly: true, value: link.url, "aria-label": t("signin.copyLink") }) as HTMLInputElement;
   linkField.addEventListener("focus", () => linkField.select());
-  const paste = h("input", { class: "signin-paste", id: "signin-paste", type: "text", placeholder: "http://127.0.0.1:…/callback?code=…", value: S.signInPasteText, "aria-label": t("signin.pasteButton") }) as HTMLInputElement;
+  const paste = h("input", { class: "signin-paste", id: "signin-paste", "data-id": "signin-paste", type: "text", placeholder: "http://127.0.0.1:…/callback?code=…", value: S.signInPasteText, "aria-label": t("signin.pasteButton") }) as HTMLInputElement;
   paste.addEventListener("input", () => (S.signInPasteText = paste.value));
   const usePaste = async () => {
     if (!(await api.signInPaste(paste.value))) toast(t("signin.pasteBad"), "error");
@@ -442,6 +446,7 @@ async function signOut() {
   S.statsError = false;
   panel?.reset();
   S.friends = null;
+  S.friendName = "";
   S.inbox = null;
   S.invitesSeen.clear();
   render();
@@ -2124,14 +2129,16 @@ function friendsView() {
     return h("div", { class: "empty" }, h("div", { class: "spinner" }));
   }
   const game = inviteGame();
-  const input = h("input", { class: "text", placeholder: t("fr.username"), "data-id": "friend-name", maxlength: "64", spellcheck: "false", autocomplete: "off" }) as HTMLInputElement;
+  const input = h("input", { class: "text", placeholder: t("fr.username"), "data-id": "friend-name", maxlength: "64", spellcheck: "false", autocomplete: "off", value: S.friendName }) as HTMLInputElement;
+  input.addEventListener("input", () => (S.friendName = input.value));
   const add = async () => {
-    const name = input.value.trim();
+    const name = S.friendName.trim();
     if (!name) return;
     try {
       const r = await api.socialFriendRequest(name);
       toast(r.state === "friends" ? t("fr.nowFriends", { name }) : t("fr.requestSent", { name }));
-      input.value = "";
+      S.friendName = draftAfterSend(S.friendName, name);
+      if (S.view === "friends") render();
       await loadFriends();
     } catch (e) {
       toast(errorMessage(e), "error");

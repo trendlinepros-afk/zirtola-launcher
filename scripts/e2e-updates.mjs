@@ -66,7 +66,7 @@ const installed = (v) => Object.entries(files[v]).every(([f, h]) => { try { retu
 
 // ---------------------------------------------------------------- the server in front of the mock: slow, silent or gone
 
-const net = { mode: "ok", delay: 700, chunks: 0, bytes: 0, updateHits: 0, offerUpdate: false };
+const net = { mode: "ok", delay: 700, chunks: 0, updateHits: 0, offerUpdate: false };
 const front = http.createServer((req, res) => {
   if (net.mode === "gone") return void req.socket.destroy();
   if (net.mode === "silent") return; // the connection stays open and nothing ever comes
@@ -87,11 +87,16 @@ const front = http.createServer((req, res) => {
       const got = [];
       r.on("data", (d) => got.push(d)).on("end", async () => {
         let b = Buffer.concat(got);
-        if (chunk) {
-          await sleep(net.delay);
-          if (net.mode === "gone") return void req.socket.destroy();
-          if (net.mode === "silent") { res.writeHead(200, { "Content-Length": b.length }); return void res.write(b.subarray(0, b.length >> 1)); }
-          net.chunks++; net.bytes += b.length;
+        if (chunk) { // in pieces, so that silence and a lost server come in the middle of a chunk
+          res.writeHead(r.statusCode, { "Content-Type": "application/octet-stream", "Content-Length": b.length });
+          for (let i = 0; i < b.length; i += 256 << 10) {
+            await sleep(net.delay);
+            if (net.mode === "gone") return void req.socket.destroy();
+            if (net.mode === "silent" || res.destroyed) return;
+            res.write(b.subarray(i, i + (256 << 10)));
+          }
+          net.chunks++;
+          return void res.end();
         } else b = Buffer.from(b.toString("utf8").replaceAll(`127.0.0.1:${MOCK}`, `127.0.0.1:${PORT}`));
         const h = { ...r.headers, "content-length": b.length }; delete h["transfer-encoding"];
         if (h.location) h.location = h.location.replaceAll(`127.0.0.1:${MOCK}`, `127.0.0.1:${PORT}`);
@@ -107,13 +112,21 @@ const release = (v) => fetch(`http://127.0.0.1:${MOCK}/dev/release`, { method: "
 
 // ---------------------------------------------------------------- the launcher's window
 
+// The window is driven through its debugging port. The launcher passes its own switches to WebView2, which then ignores
+// the ones in the environment, so the port goes into a copy of the exe, in place of switches the test doesn't need.
+const TEST_EXE = join(WORK, "launcher-under-test.exe");
+{
+  const exe = fs.readFileSync(EXE), was = Buffer.from("--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection");
+  if (!exe.includes(was)) throw new Error("the exe's WebView2 switches are not where the test expects them");
+  for (let i; (i = exe.indexOf(was)) >= 0; ) exe.write(`--remote-debugging-port=${CDP}`.padEnd(was.length), i, "latin1");
+  fs.writeFileSync(TEST_EXE, exe);
+}
 let launcher, ws, seq = 0;
 const waiting = new Map();
 const local = join(WORK, "local");
 async function openLauncher() {
-  launcher = start(EXE, [], { stdio: ["ignore", fs.openSync(join(WORK, "launcher.log"), "a"), fs.openSync(join(WORK, "launcher.log"), "a")], env: {
-    ...process.env, LOCALAPPDATA: local, APPDATA: join(WORK, "roaming"), ZIRTOLA_DEV_DATA_DIR: join(WORK, "launcher"), ZIRTOLA_API_BASE: BASE, ZIRTOLA_NO_BROWSER: "1",
-    WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${CDP}` } });
+  launcher = start(TEST_EXE, [], { stdio: ["ignore", fs.openSync(join(WORK, "launcher.log"), "a"), fs.openSync(join(WORK, "launcher.log"), "a")], env: {
+    ...process.env, LOCALAPPDATA: local, APPDATA: join(WORK, "roaming"), ZIRTOLA_DEV_DATA_DIR: join(WORK, "launcher"), ZIRTOLA_API_BASE: BASE, ZIRTOLA_NO_BROWSER: "1" } });
   for (let i = 0; ; i++) {
     try {
       const page = (await (await fetch(`http://127.0.0.1:${CDP}/json`)).json()).find((p) => p.type === "page");
@@ -268,6 +281,7 @@ const cases = {
     ok(/The download stopped/.test(failed(r)), "no server for over 5 minutes: ends with a message");
     ok(/FAILED \(connection_lost\)/.test(log()), "and startup.log says why");
     await shot("gone");
+    ok(!(await panel()) && (await has("update")), "the button to go on is there, with the server still away");
     setMode("ok");
     await reload(); await click("update");
     const r2 = await follow(120);

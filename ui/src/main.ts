@@ -2426,7 +2426,11 @@ onJobProgress((p) => {
 
 onJobFinished(async (f) => {
   S.progress.delete(f.game_id);
-  const title = S.library.find((g) => g.game.id === f.game_id)?.game.title ?? f.game_id;
+  const ended = S.library.find((g) => g.game.id === f.game_id);
+  // (known here already: the library is asked for again below, and with no connection that brings nothing. The game then
+  // stood at "Preparing…" with no button to go on until the launcher was restarted.)
+  if (ended) ended.job = null;
+  const title = ended?.game.title ?? f.game_id;
   if (f.ok) {
     const verified = f.message ? fmt.msgText(f.msg, f.message) : t("done.verified", { title });
     const done = { install: t("done.installed", { title }), update: t("done.updated", { title }), verify: verified, uninstall: t("done.uninstalled", { title }) }[f.kind];

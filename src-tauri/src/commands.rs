@@ -1174,7 +1174,16 @@ pub async fn install_launcher_update(app: AppHandle, state: State<'_, AppState>,
             || {},
         )
         .await
-        .map_err(|e| CmdError::new("updater", e.to_string()))?;
+        .map_err(|e| {
+            crate::startup::note(format!("launcher update {}: FAILED {e}", update.version));
+            match e {
+                // (a line that went silent says "error decoding response body")
+                tauri_plugin_updater::Error::Reqwest(_) => {
+                    CmdError::new("updater", "The launcher's update stopped: nothing more came from the server. Check your internet connection, then try again.")
+                }
+                e => CmdError::new("updater", e.to_string()),
+            }
+        })?;
     crate::startup::note(format!("launcher update {}: downloaded and verified ({} bytes)", update.version, bytes.len()));
     // Linux: the updater plugin replaces the AppImage in place (or installs the .deb with the system's permission
     // prompt), then the launcher starts again.

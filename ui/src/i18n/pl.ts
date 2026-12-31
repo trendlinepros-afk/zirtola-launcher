@@ -142,6 +142,7 @@ export const pl: Dict = {
   "job.of": "{done} z {total}",
   "job.left": "zostało {time}",
   "job.reused": "{size} użyte ponownie z dysku",
+  "job.waiting": "Brak połączenia z serwerem pobierania, ponawianie…",
 
   "req.link": "Wymagania systemowe",
   "req.reportBug": "Zgłoś błąd",
@@ -588,6 +589,8 @@ export const pl: Dict = {
   "err.fileInUse": "Plik {path} jest w użyciu. Zamknij grę i spróbuj ponownie.",
   "err.linkExpired": "Link do pobrania wygasł.",
   "err.linkRejected": "Serwer pobierania wciąż odrzucał link do pobrania.",
+  "err.connectionLost": "Pobieranie zostało zatrzymane: od kilku minut nic nie przychodzi z serwera pobierania ({error}). To, co już pobrano, zostaje. Sprawdź połączenie z internetem i wznów pobieranie.",
+  "err.fileRemoved": "Inny program usunął {path} podczas instalacji, najprawdopodobniej antywirus. Zezwól w nim na folder gry i spróbuj ponownie. Ponownie pobierany jest tylko ten plik.",
   "err.noBuild": "Ta gra nie ma jeszcze publicznej wersji do pobrania. Jeśli wyszła wersja beta, Twoje konto potrzebuje dostępu do kanału Beta.",
   "err.gameOpen": "Gra jest nadal otwarta. Zamknij ją i ponownie naciśnij Aktualizuj.",
   "err.gameStuck": "Gra nadal działa w tle i nie dało się jej zamknąć. Zakończ ją w Menedżerze zadań (albo uruchom PC ponownie), a potem ponownie naciśnij Aktualizuj.",

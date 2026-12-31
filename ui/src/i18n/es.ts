@@ -138,6 +138,7 @@ export const es: Dict = {
   "job.of": "{done} de {total}",
   "job.left": "quedan {time}",
   "job.reused": "{size} reutilizados del disco",
+  "job.waiting": "Sin conexión con el servidor de descarga, reintentando…",
 
   "req.link": "Requisitos del sistema",
   "req.reportBug": "Informar de un error",
@@ -578,6 +579,8 @@ export const es: Dict = {
   "err.fileInUse": "{path} está en uso. Cierra el juego y vuelve a intentarlo.",
   "err.linkExpired": "El enlace de descarga ha caducado.",
   "err.linkRejected": "El servidor de descarga siguió rechazando el enlace de descarga.",
+  "err.connectionLost": "La descarga se detuvo: hace varios minutos que no llega nada del servidor de descarga ({error}). Lo ya descargado se conserva. Comprueba tu conexión a internet y continúa la descarga.",
+  "err.fileRemoved": "Otro programa eliminó {path} durante la instalación, probablemente tu antivirus. Permite en él la carpeta del juego y vuelve a intentarlo. Solo se descarga de nuevo este archivo.",
   "err.noBuild": "Este juego aún no tiene ninguna versión pública para descargar. Si hay una versión Beta, necesitas acceso a la Beta en tu cuenta.",
   "err.gameOpen": "El juego sigue abierto. Ciérralo y vuelve a pulsar Actualizar.",
   "err.gameStuck": "El juego sigue ejecutándose en segundo plano y no se pudo cerrar. Finalízalo en el Administrador de tareas (o reinicia el PC) y vuelve a pulsar Actualizar.",

@@ -138,6 +138,7 @@ export const de: Dict = {
   "job.of": "{done} von {total}",
   "job.left": "noch {time}",
   "job.reused": "{size} von der Festplatte wiederverwendet",
+  "job.waiting": "Keine Verbindung zum Download-Server, neuer Versuch…",
 
   "req.link": "Systemanforderungen",
   "req.reportBug": "Bug melden",
@@ -578,6 +579,8 @@ export const de: Dict = {
   "err.fileInUse": "{path} wird verwendet. Schließ das Spiel und versuch es erneut.",
   "err.linkExpired": "Der Download-Link ist abgelaufen.",
   "err.linkRejected": "Der Download-Server hat den Download-Link wiederholt abgelehnt.",
+  "err.connectionLost": "Der Download wurde angehalten: Seit mehreren Minuten kommt nichts vom Download-Server ({error}). Was schon heruntergeladen ist, bleibt erhalten. Prüf deine Internetverbindung und setz den Download dann fort.",
+  "err.fileRemoved": "Ein anderes Programm hat {path} während der Installation entfernt, höchstwahrscheinlich dein Virenschutz. Lass den Ordner des Spiels dort zu und versuch es erneut. Nur diese Datei wird noch einmal heruntergeladen.",
   "err.noBuild": "Für dieses Spiel gibt es noch keinen öffentlichen Build zum Herunterladen. Gibt es einen Beta-Build, braucht dein Konto Beta-Zugang.",
   "err.gameOpen": "Das Spiel ist noch geöffnet. Schließ es und klick dann erneut auf „Update“.",
   "err.gameStuck": "Das Spiel läuft noch im Hintergrund und konnte nicht geschlossen werden. Beende es im Task-Manager (oder starte den PC neu) und klick dann erneut auf „Update“.",

@@ -149,6 +149,7 @@ export const en = {
   "job.of": "{done} of {total}",
   "job.left": "{time} left",
   "job.reused": "{size} reused from disk",
+  "job.waiting": "No connection to the download server, trying again…",
 
   // under the game
   "req.link": "System requirements",
@@ -605,6 +606,8 @@ export const en = {
   "err.fileInUse": "{path} is in use. Close the game and try again.",
   "err.linkExpired": "The download link expired.",
   "err.linkRejected": "The download server kept rejecting the download link.",
+  "err.connectionLost": "The download stopped: nothing has come from the download server for several minutes ({error}). What is already downloaded is kept. Check your internet connection, then go on with the download.",
+  "err.fileRemoved": "Another program removed {path} while it was being installed, most likely your antivirus. Allow the game's folder in it, then try again. Only this file is downloaded again.",
   "err.noBuild": "This game has no public build to download yet. If a beta build is out, it needs Beta access on your account.",
   "err.gameOpen": "The game is still open. Close it, then press Update again.",
   "err.gameStuck": "The game is still running in the background and could not be closed. End it in Task Manager (or restart the PC), then press Update again.",

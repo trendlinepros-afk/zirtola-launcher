@@ -138,6 +138,7 @@ export const zhCN: Dict = {
   "job.of": "{done} / {total}",
   "job.left": "剩余 {time}",
   "job.reused": "从磁盘复用 {size}",
+  "job.waiting": "无法连接下载服务器，正在重试…",
 
   "req.link": "系统需求",
   "req.reportBug": "报告错误",
@@ -578,6 +579,8 @@ export const zhCN: Dict = {
   "err.fileInUse": "{path} 正在使用中。请关闭游戏后重试。",
   "err.linkExpired": "下载链接已过期。",
   "err.linkRejected": "下载服务器一直拒绝该下载链接。",
+  "err.connectionLost": "下载已停止：已有几分钟没有从下载服务器收到任何数据（{error}）。已下载的内容会保留。请检查网络连接，然后继续下载。",
+  "err.fileRemoved": "安装过程中，另一个程序删除了 {path}，很可能是杀毒软件。请在其中允许游戏文件夹，然后重试。只会重新下载这个文件。",
   "err.noBuild": "此游戏还没有可下载的公开版本。如果已有 Beta 版本，你的账户需要 Beta 访问权限。",
   "err.gameOpen": "游戏仍在运行。请关闭游戏，然后再次点击“更新”。",
   "err.gameStuck": "游戏仍在后台运行且无法关闭。请在任务管理器中结束它（或重启电脑），然后再次点击“更新”。",

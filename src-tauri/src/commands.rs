@@ -1070,6 +1070,9 @@ async fn launcher_updater(app: &AppHandle, state: &AppState) -> Result<Option<ta
         .updater_builder()
         .endpoints(vec![endpoint])
         .and_then(|b| b.header("Authorization", format!("Bearer {at}")))
+        // (the plugin has no limits of its own: a connection that went silent left "Updating the launcher" standing
+        // for ever. A limit on silence, not on the whole download.)
+        .map(|b| b.configure_client(|c| c.connect_timeout(std::time::Duration::from_secs(15)).read_timeout(std::time::Duration::from_secs(30))))
         .and_then(|b| b.build())
         .map_err(|e| CmdError::new("updater", e.to_string()))?;
     Ok(Some(updater))

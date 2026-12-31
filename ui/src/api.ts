@@ -161,6 +161,8 @@ export interface JobProgress {
   network_bytes: number;
   reused_bytes: number;
   download_bytes: number;
+  /** Nothing is coming in: the launcher keeps trying to reach the download server. */
+  waiting?: boolean;
   speed_bps: number;
   eta_s: number | null;
 }

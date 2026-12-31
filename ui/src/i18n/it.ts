@@ -138,6 +138,7 @@ export const it: Dict = {
   "job.of": "{done} di {total}",
   "job.left": "mancano {time}",
   "job.reused": "{size} riutilizzati dal disco",
+  "job.waiting": "Nessuna connessione al server di download, nuovo tentativo…",
 
   "req.link": "Requisiti di sistema",
   "req.reportBug": "Segnala un bug",
@@ -578,6 +579,8 @@ export const it: Dict = {
   "err.fileInUse": "{path} è in uso. Chiudi il gioco e riprova.",
   "err.linkExpired": "Il link di download è scaduto.",
   "err.linkRejected": "Il server di download ha continuato a rifiutare il link di download.",
+  "err.connectionLost": "Il download si è fermato: da diversi minuti non arriva nulla dal server di download ({error}). Ciò che è già scaricato viene conservato. Controlla la connessione a internet, poi riprendi il download.",
+  "err.fileRemoved": "Un altro programma ha rimosso {path} durante l'installazione, molto probabilmente il tuo antivirus. Consenti la cartella del gioco e riprova. Viene scaricato di nuovo solo questo file.",
   "err.noBuild": "Questo gioco non ha ancora una build pubblica da scaricare. Se è uscita una build Beta, serve l'accesso Beta sul tuo account.",
   "err.gameOpen": "Il gioco è ancora aperto. Chiudilo, poi premi di nuovo Aggiorna.",
   "err.gameStuck": "Il gioco è ancora in esecuzione in background e non è stato possibile chiuderlo. Terminalo in Gestione attività (o riavvia il PC), poi premi di nuovo Aggiorna.",

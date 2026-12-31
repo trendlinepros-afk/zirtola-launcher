@@ -3,7 +3,7 @@
 //!
 //! Events:
 //! * `job-progress`  `{ game_id, kind, phase, total_bytes, done_bytes, network_bytes,
-//!                      reused_bytes, download_bytes, speed_bps, eta_s }`
+//!                      reused_bytes, download_bytes, waiting, speed_bps, eta_s }`
 //! * `job-finished`  `{ game_id, kind, ok, paused, code, message }`
 
 use crate::state::{AppState, CmdError, Job, JobKind, Msg};
@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 use tauri::{AppHandle, Emitter, Manager};
 use tokio_util::sync::CancellationToken;
-use zirtola_core::install::{self, ApplyOptions, InstallError, InstallRecord, Phase, Progress};
+use zirtola_core::install::{self, ApplyOptions, InstallError, InstallRecord, Journal, Phase, Progress};
 
 /// The game build line this launcher installs (`/v1/games/{id}/manifest?platform=...`): Windows builds are
 /// `win64`, Linux builds `linux64`.
@@ -117,6 +117,19 @@ fn progress_emitter(app: AppHandle, game_id: String, kind: JobKind) -> install::
 }
 
 fn finish(app: &AppHandle, ev: FinishedEvent) {
+    // (startup.log is the file players are asked for: a job that failed says why in it)
+    if !ev.ok {
+        crate::startup::note(format!(
+            "{:?} {}: {}",
+            ev.kind,
+            ev.game_id,
+            if ev.paused {
+                "paused".to_string()
+            } else {
+                format!("FAILED ({}) {}", ev.code.as_deref().unwrap_or("error"), ev.message.as_deref().unwrap_or(""))
+            }
+        ));
+    }
     app.state::<AppState>()
         .jobs
         .lock()
@@ -157,7 +170,8 @@ pub fn spawn_install(
     cancel: CancellationToken,
 ) {
     tauri::async_runtime::spawn(async move {
-        let res = run_install(&app, &game_id, &root, kind, cancel).await;
+        let (a, g) = (app.clone(), game_id.clone());
+        let res = ended(tauri::async_runtime::spawn(async move { run_install(&a, &g, &root, kind, cancel).await })).await;
         let ev = match res {
             Ok(()) => FinishedEvent {
                 game_id,
@@ -189,6 +203,39 @@ pub fn spawn_install(
         };
         finish(&app, ev);
     });
+}
+
+/// The result of a job run as a task of its own. One that crashed is a failed job like any other: otherwise the game
+/// stayed "busy" with its bar standing still until the launcher was restarted.
+async fn ended<T>(job: tauri::async_runtime::JoinHandle<Result<T, JobError>>) -> Result<T, JobError> {
+    job.await.unwrap_or_else(|e| Err(JobError::Failed(CmdError::new("error", format!("internal error: {e}")))))
+}
+
+/// How often a rejected download link is renewed. A link lives for some hours, so a big download on a slow line needs
+/// many: only links that brought nothing are counted.
+struct LinkTries {
+    left: u32,
+    max: u32,
+    chunks: usize,
+}
+
+impl LinkTries {
+    fn new(max: u32) -> Self {
+        LinkTries { left: max, max, chunks: 0 }
+    }
+    /// The link was rejected with `chunks` done so far: ask for another one?
+    fn again(&mut self, chunks: usize) -> bool {
+        if chunks > self.chunks {
+            self.left = self.max;
+        }
+        self.chunks = chunks;
+        self.left = self.left.saturating_sub(1);
+        self.left > 0
+    }
+}
+
+fn link_rejected() -> CmdError {
+    CmdError::new("link_expired", "The download server kept rejecting the download link.").with_msg(Msg::new("err.linkRejected"))
 }
 
 enum JobError {
@@ -232,6 +279,20 @@ fn map_install_error(e: InstallError) -> JobError {
         ),
         InstallError::ChunkUrlExpired => JobError::Failed(
             CmdError::new("link_expired", "The download link expired.").with_msg(Msg::new("err.linkExpired")),
+        ),
+        InstallError::ConnectionLost(why) => JobError::Failed(
+            CmdError::new(
+                "connection_lost",
+                format!("The download stopped: nothing has come from the download server for several minutes ({why}). What is already downloaded is kept. Check your internet connection, then go on with the download."),
+            )
+            .with_msg(Msg::new("err.connectionLost").var("error", why)),
+        ),
+        InstallError::StagedFileGone(p) => JobError::Failed(
+            CmdError::new(
+                "file_removed",
+                format!("Another program removed {p} while it was being installed, most likely your antivirus. Allow the game's folder in it, then try again. Only this file is downloaded again."),
+            )
+            .with_msg(Msg::new("err.fileRemoved").var("path", p)),
         ),
         InstallError::Other(e) => JobError::Failed(e.into()),
     }
@@ -290,7 +351,9 @@ async fn run_install(
     }
 
     let mut ended_leftovers = false;
-    for _attempt in 0..4 {
+    let mut refetched = false;
+    let mut links = LinkTries::new(4);
+    loop {
         let resp = match fetch_manifest(&state, game_id, &branch).await {
             Ok(r) => r,
             // A game whose only build is on beta (a new game's first test build) has nothing on stable,
@@ -345,6 +408,7 @@ async fn run_install(
             cancel: cancel.clone(),
             progress: Some(progress.clone()),
             space_margin: 1 << 30,
+            patience: Default::default(),
         };
         match install::apply(root, &resp.signed_manifest, &manifest, opts).await {
             Ok(()) => {
@@ -359,7 +423,14 @@ async fn run_install(
                 reg.save()?;
                 return Ok(());
             }
-            Err(InstallError::ChunkUrlExpired) => continue, // fetch a fresh link and resume
+            // fetch a fresh link and resume
+            Err(InstallError::ChunkUrlExpired) if links.again(Journal::chunks_done(root)) => continue,
+            Err(InstallError::ChunkUrlExpired) => return Err(link_rejected().into()),
+            // fetch the file that was taken away once more; taken again, the player has to act
+            Err(InstallError::StagedFileGone(p)) if !refetched => {
+                refetched = true;
+                crate::startup::note(format!("{kind:?} {game_id}: {p} was removed before it was put in place; fetching it again"));
+            }
             Err(InstallError::FileInUse(path)) => {
                 // Who has the file? A game the player can see is theirs to close. A game process with no
                 // window, started more than a minute ago, was left behind when the game closed: end it
@@ -411,12 +482,6 @@ async fn run_install(
             Err(e) => return Err(map_install_error(e)),
         }
     }
-    Err(CmdError::new(
-        "link_expired",
-        "The download server kept rejecting the download link.",
-    )
-    .with_msg(Msg::new("err.linkRejected"))
-    .into())
 }
 
 /// Verify every file; if anything is damaged or missing, repair it from the
@@ -424,7 +489,8 @@ async fn run_install(
 pub fn spawn_verify(app: AppHandle, game_id: String, root: PathBuf, cancel: CancellationToken) {
     tauri::async_runtime::spawn(async move {
         let kind = JobKind::Verify;
-        let res = run_verify(&app, &game_id, &root, cancel).await;
+        let (a, g) = (app.clone(), game_id.clone());
+        let res = ended(tauri::async_runtime::spawn(async move { run_verify(&a, &g, &root, cancel).await })).await;
         let ev = match res {
             Ok((message, msg)) => FinishedEvent {
                 game_id,
@@ -499,7 +565,8 @@ async fn run_verify(
         .map(|r| r.branch.clone())
         .unwrap_or_else(|| "live".into());
     let parallel = state.settings.lock().await.parallel_downloads;
-    for _attempt in 0..3 {
+    let mut links = LinkTries::new(3);
+    loop {
         let version = installed.version.clone();
         let resp = state
             .authed(|at| {
@@ -535,19 +602,15 @@ async fn run_verify(
             cancel: cancel.clone(),
             progress: Some(progress.clone()),
             space_margin: 256 << 20,
+            patience: Default::default(),
         };
         match install::apply(root, &resp.signed_manifest, &manifest, opts).await {
             Ok(()) => return Ok((format!("Repaired {count} file(s)."), Msg::new("job.repaired").var("count", count))),
-            Err(InstallError::ChunkUrlExpired) => continue,
+            Err(InstallError::ChunkUrlExpired) if links.again(Journal::chunks_done(root)) => continue,
+            Err(InstallError::ChunkUrlExpired) => return Err(link_rejected().into()),
             Err(e) => return Err(map_install_error(e)),
         }
     }
-    Err(CmdError::new(
-        "link_expired",
-        "The download server kept rejecting the download link.",
-    )
-    .with_msg(Msg::new("err.linkRejected"))
-    .into())
 }
 
 pub fn spawn_uninstall(app: AppHandle, game_id: String, root: PathBuf) {
@@ -565,6 +628,7 @@ pub fn spawn_uninstall(app: AppHandle, game_id: String, root: PathBuf) {
                     network_bytes: 0,
                     reused_bytes: 0,
                     download_bytes: 0,
+                    waiting: false,
                 },
                 speed_bps: 0.0,
                 eta_s: None,
@@ -616,6 +680,32 @@ mod beta_fallback_tests {
 }
 
 #[cfg(test)]
+mod hang_tests {
+    use super::*;
+
+    /// 40 GB at 1 MB/s take 11 hours, and some links live for one: it used to give up at the fourth.
+    #[test]
+    fn a_long_download_gets_as_many_links_as_it_needs() {
+        let mut l = LinkTries::new(4);
+        assert!((1..=20).all(|hour| l.again(hour * 100)));
+        // from here nothing comes in any more
+        assert_eq!((0..10).take_while(|_| l.again(2000)).count(), 2);
+    }
+
+    #[test]
+    fn a_link_that_never_works_ends() {
+        let mut l = LinkTries::new(4);
+        assert_eq!((0..10).take_while(|_| l.again(0)).count(), 3);
+    }
+
+    #[test]
+    fn a_job_that_crashes_is_a_failed_job() {
+        let r = tauri::async_runtime::block_on(ended::<()>(tauri::async_runtime::spawn(async { panic!("test: on purpose") })));
+        assert!(matches!(r, Err(JobError::Failed(e)) if e.code == "error"));
+    }
+}
+
+#[cfg(test)]
 mod message_tests {
     use super::*;
     use crate::state::msg_test::assert_says;
@@ -626,6 +716,8 @@ mod message_tests {
             InstallError::InsufficientSpace { needed: 12_345_000_000, available: 2_500_000_000 },
             InstallError::FileInUse("GranitePit.pak".into()),
             InstallError::ChunkUrlExpired,
+            InstallError::ConnectionLost("HTTP 503".into()),
+            InstallError::StagedFileGone("GranitePit.exe".into()),
         ];
         for e in errors {
             let JobError::Failed(e) = map_install_error(e) else { panic!("not a failure") };

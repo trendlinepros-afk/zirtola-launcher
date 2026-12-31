@@ -138,6 +138,7 @@ export const ptBR: Dict = {
   "job.of": "{done} de {total}",
   "job.left": "faltam {time}",
   "job.reused": "{size} reaproveitados do disco",
+  "job.waiting": "Sem conexão com o servidor de download, tentando de novo…",
 
   "req.link": "Requisitos do sistema",
   "req.reportBug": "Relatar um bug",
@@ -578,6 +579,8 @@ export const ptBR: Dict = {
   "err.fileInUse": "{path} está em uso. Feche o jogo e tente de novo.",
   "err.linkExpired": "O link de download expirou.",
   "err.linkRejected": "O servidor de download continuou recusando o link de download.",
+  "err.connectionLost": "O download parou: há vários minutos não chega nada do servidor de download ({error}). O que já foi baixado foi mantido. Verifique sua conexão com a internet e continue o download.",
+  "err.fileRemoved": "Outro programa removeu {path} durante a instalação, provavelmente o seu antivírus. Permita a pasta do jogo nele e tente de novo. Só este arquivo é baixado novamente.",
   "err.noBuild": "Este jogo ainda não tem uma versão pública para baixar. Se houver uma versão Beta, é preciso ter acesso Beta na sua conta.",
   "err.gameOpen": "O jogo ainda está aberto. Feche-o e clique em Atualizar de novo.",
   "err.gameStuck": "O jogo ainda está rodando em segundo plano e não pôde ser fechado. Finalize-o no Gerenciador de Tarefas (ou reinicie o PC) e clique em Atualizar de novo.",

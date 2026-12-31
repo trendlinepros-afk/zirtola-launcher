@@ -745,8 +745,12 @@ pub async fn apply(
     }
     // Files the new build doesn't have: the old build's, and those an unfinished swap to another build put here.
     let keep: HashSet<&str> = target.files.iter().map(|f| f.path.as_str()).collect();
-    let old = current.iter().flat_map(|c| c.files.iter().map(|f| &f.path)).chain(&journal.unsure);
-    for path in old.filter(|p| !keep.contains(p.as_str())) {
+    let mut old: Vec<&String> = journal.unsure.iter().collect();
+    if let Some(c) = &current {
+        old.extend(c.files.iter().map(|f| &f.path));
+    }
+    old.retain(|p| !keep.contains(p.as_str()));
+    for path in old {
         let p = file_path(&root, path)?;
         clear_readonly(&p);
         match patiently(|| std::fs::remove_file(&p)).await {

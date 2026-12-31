@@ -138,6 +138,7 @@ export const tr: Dict = {
   "job.of": "{done} / {total}",
   "job.left": "{time} kaldı",
   "job.reused": "{size} diskten yeniden kullanıldı",
+  "job.waiting": "İndirme sunucusuna bağlantı yok, yeniden deneniyor…",
 
   "req.link": "Sistem gereksinimleri",
   "req.reportBug": "Hata bildir",
@@ -578,6 +579,8 @@ export const tr: Dict = {
   "err.fileInUse": "{path} kullanımda. Oyunu kapat ve tekrar dene.",
   "err.linkExpired": "İndirme bağlantısının süresi doldu.",
   "err.linkRejected": "İndirme sunucusu indirme bağlantısını reddetmeye devam etti.",
+  "err.connectionLost": "İndirme durdu: birkaç dakikadır indirme sunucusundan hiçbir şey gelmiyor ({error}). İndirilmiş olanlar korunur. İnternet bağlantını kontrol et, sonra indirmeye devam et.",
+  "err.fileRemoved": "Kurulum sırasında başka bir program {path} dosyasını sildi, büyük olasılıkla virüs koruman. Oyunun klasörüne orada izin ver, sonra tekrar dene. Yalnızca bu dosya yeniden indirilir.",
   "err.noBuild": "Bu oyunun henüz indirilebilecek herkese açık bir sürümü yok. Beta sürümü çıktıysa hesabında Beta erişimi olması gerekir.",
   "err.gameOpen": "Oyun hâlâ açık. Kapat, sonra Güncelle'ye tekrar bas.",
   "err.gameStuck": "Oyun hâlâ arka planda çalışıyor ve kapatılamadı. Görev Yöneticisi'nden sonlandır (ya da PC'yi yeniden başlat), sonra Güncelle'ye tekrar bas.",

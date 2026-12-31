@@ -650,6 +650,7 @@ function progressDetail(p?: JobProgress): string {
   if (!p) return "";
   if (p.phase === "verifying") return t("job.checked", { done: fmt.bytes(p.done_bytes), total: fmt.bytes(p.total_bytes) });
   if (p.phase !== "downloading") return "";
+  if (p.waiting) return `${t("job.of", { done: fmt.bytes(p.done_bytes), total: fmt.bytes(p.total_bytes) })}  ·  ${t("job.waiting")}`;
   const parts = [t("job.of", { done: fmt.bytes(p.done_bytes), total: fmt.bytes(p.total_bytes) })];
   if (p.speed_bps > 0) parts.push(fmt.speed(p.speed_bps));
   if (p.eta_s != null && p.eta_s > 0) parts.push(t("job.left", { time: fmt.duration(p.eta_s) }));

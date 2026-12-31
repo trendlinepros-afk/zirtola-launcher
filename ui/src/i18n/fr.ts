@@ -138,6 +138,7 @@ export const fr: Dict = {
   "job.of": "{done} sur {total}",
   "job.left": "encore {time}",
   "job.reused": "{size} réutilisés depuis le disque",
+  "job.waiting": "Pas de connexion au serveur de téléchargement, nouvel essai…",
 
   "req.link": "Configuration requise",
   "req.reportBug": "Signaler un bug",
@@ -578,6 +579,8 @@ export const fr: Dict = {
   "err.fileInUse": "{path} est en cours d'utilisation. Fermez le jeu et réessayez.",
   "err.linkExpired": "Le lien de téléchargement a expiré.",
   "err.linkRejected": "Le serveur de téléchargement a refusé le lien à plusieurs reprises.",
+  "err.connectionLost": "Le téléchargement s'est arrêté : rien n'arrive du serveur de téléchargement depuis plusieurs minutes ({error}). Ce qui est déjà téléchargé est conservé. Vérifiez votre connexion internet, puis reprenez le téléchargement.",
+  "err.fileRemoved": "Un autre programme a supprimé {path} pendant l'installation, très probablement votre antivirus. Autorisez-y le dossier du jeu, puis réessayez. Seul ce fichier est téléchargé à nouveau.",
   "err.noBuild": "Ce jeu n'a pas encore de version publique à télécharger. Si une version bêta est sortie, votre compte doit avoir l'accès Bêta.",
   "err.gameOpen": "Le jeu est encore ouvert. Fermez-le, puis cliquez de nouveau sur « Mise à jour ».",
   "err.gameStuck": "Le jeu tourne encore en arrière-plan et n'a pas pu être fermé. Arrêtez-le dans le Gestionnaire des tâches (ou redémarrez le PC), puis cliquez de nouveau sur « Mise à jour ».",

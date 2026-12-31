@@ -24,13 +24,13 @@ impl VerifyReport {
     }
 }
 
-enum FileState {
+pub(super) enum FileState {
     Ok,
     Damaged,
     Missing,
 }
 
-fn check_file(
+pub(super) fn check_file(
     path: &Path,
     f: &crate::manifest::FileEntry,
     counter: &AtomicU64,
@@ -85,6 +85,7 @@ pub async fn verify(
                 network_bytes: 0,
                 reused_bytes: 0,
                 download_bytes: 0,
+                waiting: false,
             });
         }
     };
@@ -152,7 +153,7 @@ pub(crate) fn prune_empty_dirs(root: &Path, file: &Path) {
 /// list (e.g. a user's own mods or screenshots) are left alone.
 pub fn uninstall(root: &Path) -> anyhow::Result<()> {
     let mut paths: Vec<String> = Vec::new();
-    if let Some((_, m)) = installed_manifest(root)? {
+    if let Some((_, m)) = read_installed_manifest(root)? {
         paths.extend(m.files.iter().map(|f| f.path.clone()));
     }
     if let Some(j) = super::apply::Journal::load(root) {

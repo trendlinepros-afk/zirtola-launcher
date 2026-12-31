@@ -23,7 +23,7 @@ mod perms;
 mod registry;
 mod verify;
 
-pub use apply::{apply, ApplyOptions, InstallError, Journal};
+pub use apply::{apply, ApplyOptions, InstallError, Journal, Patience};
 pub use perms::{fix_exec_permissions, needs_exec};
 pub use registry::{InstallRecord, Registry};
 pub use verify::{uninstall, verify, VerifyReport};
@@ -58,6 +58,8 @@ pub struct Progress {
     pub reused_bytes: u64,
     /// Bytes that must actually be downloaded for this job (excludes reuse), best effort.
     pub download_bytes: u64,
+    /// Nothing is coming in: transfers failed and are being tried again.
+    pub waiting: bool,
 }
 
 pub type ProgressFn = std::sync::Arc<dyn Fn(&Progress) + Send + Sync>;
@@ -68,7 +70,20 @@ pub fn state_dir(root: &Path) -> PathBuf {
 
 /// Load the installed build's manifest, if any. It was verified when it was
 /// installed, so it is parsed without re-checking the signature.
+///
+/// One that can't be understood (disk trouble) counts as no install: the next install or update then checks the
+/// files that are there and writes a new one. As an error it blocked update, resume and repair for good.
 pub fn installed_manifest(root: &Path) -> anyhow::Result<Option<(SignedManifest, Manifest)>> {
+    match read_installed_manifest(root) {
+        Err(e) if e.downcast_ref::<std::io::Error>().is_none() => {
+            log::warn!("the manifest in {} is unreadable: {e:#}", root.display());
+            Ok(None)
+        }
+        r => r,
+    }
+}
+
+fn read_installed_manifest(root: &Path) -> anyhow::Result<Option<(SignedManifest, Manifest)>> {
     let p = state_dir(root).join("manifest.json");
     if !p.exists() {
         return Ok(None);
@@ -135,7 +150,17 @@ pub(crate) fn write_atomic(path: &Path, data: &[u8]) -> std::io::Result<()> {
         f.write_all(data)?;
         f.sync_all()?;
     }
-    std::fs::rename(&tmp, path)
+    // (a scanner or backup tool can hold the old file for a moment)
+    let mut tries = 0;
+    loop {
+        match std::fs::rename(&tmp, path) {
+            Err(_) if tries < 10 => {
+                tries += 1;
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            r => return r,
+        }
+    }
 }
 
 /// Game ids are lowercase slugs; anything else is refused before it reaches a URL or a path.

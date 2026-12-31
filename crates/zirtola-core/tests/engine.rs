@@ -146,6 +146,7 @@ fn opts(template: &str, cancel: CancellationToken, force: HashSet<String>) -> Ap
         cancel,
         progress: None,
         space_margin: 0,
+        patience: Default::default(),
     }
 }
 

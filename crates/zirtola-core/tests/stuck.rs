@@ -29,6 +29,8 @@ struct Server {
     drip: AtomicUsize,
     /// This many answers send half a chunk and then nothing, with the connection open.
     silent: AtomicUsize,
+    /// Every answer comes this many ms late.
+    late_ms: AtomicUsize,
 }
 
 fn take(n: &AtomicUsize) -> bool {
@@ -62,6 +64,7 @@ async fn serve(server: Arc<Server>) -> String {
                     return;
                 };
                 server.hits.lock().unwrap().push(hash);
+                tokio::time::sleep(Duration::from_millis(server.late_ms.load(Ordering::SeqCst) as u64)).await;
                 let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", b.len());
                 let _ = sock.write_all(head.as_bytes()).await;
                 if take(&server.cut) {
@@ -396,6 +399,36 @@ async fn a_full_disk_is_named_on_the_second_try_too() {
         assert!(matches!(r, Err(InstallError::InsufficientSpace { .. })), "try {n}: {r:?}");
         std::fs::write(w.part("Game.exe"), b"").unwrap();
     }
+}
+
+/// The disk really fills up in the middle of a download (something else writes to it), then there is room again.
+/// Needs a small disk of its own: a folder on one of about 8 MB in ZIRTOLA_SMALL_DISK, for example (no root needed)
+/// `unshare -rm sh -c 'mount -t tmpfs -o size=8m none /mnt && ZIRTOLA_SMALL_DISK=/mnt cargo test -p zirtola-core --test stuck full'`
+#[tokio::test]
+async fn a_disk_that_fills_up_during_the_download() {
+    let Some(disk) = std::env::var_os("ZIRTOLA_SMALL_DISK").map(std::path::PathBuf::from) else { return };
+    let mut w = world().await;
+    w.root = disk.join("Game");
+    let files = vec![("Game.exe", bytes(40, 80 * CHUNK))]; // 5 MB
+    let m = make_build(&w.server, "1", &files);
+    w.server.late_ms.store(100, Ordering::SeqCst);
+    let (s, filler) = (w.server.clone(), disk.join("filler"));
+    let f2 = filler.clone();
+    tokio::spawn(async move {
+        while s.hits.lock().unwrap().len() < 12 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        use std::io::Write;
+        let mut f = std::fs::File::create(f2).unwrap();
+        while f.write_all(&[1; 4096]).is_ok() {}
+    });
+    let r = within(60, "full disk", w.apply(&m)).await;
+    assert!(matches!(r, Err(InstallError::InsufficientSpace { .. })), "{r:?}");
+    assert!(filler.metadata().unwrap().len() > 0);
+    std::fs::remove_file(&filler).unwrap();
+    within(60, "room again", w.apply(&m)).await.unwrap();
+    assert_files(&w.root, &files);
+    std::fs::remove_dir_all(&w.root).unwrap();
 }
 
 // ---------------------------------------------------------------- files held by another program (Windows)

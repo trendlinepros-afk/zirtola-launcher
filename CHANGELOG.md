@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.2.23
+
+**Downloads and updates**
+- Improved downloads on unstable connections: when the internet drops out, the launcher now waits up to 5 minutes, tells you so, and goes on by itself when the connection is back.
+- Improved long downloads on slow connections.
+- Improved resuming after a crash, a power cut or a restart: what is already downloaded is checked first, and only what is missing is downloaded again.
+- Improved updating while an antivirus or backup program is looking at the game's files. If another program removes a file, the launcher gets it again, and tells you which file it is if that keeps happening.
+- Clearer messages when the disk is full or a download stops, and the launcher's log now says why an update stopped.
+- Improved the launcher's own update when the connection goes quiet.
+
+**Friends**
+- Improved typing a friend's username: the text stays while the page refreshes.
+
+The launcher updates itself, so you don't need to do anything.
+
+Let us know in #issues-and-bugs if you experience any issues.
+
 ## 0.2.22
 
 - Library: all your games now stay in view at the bottom of the window, without scrolling.

@@ -94,3 +94,10 @@ jobs:
             target/release/bundle/appimage/*.AppImage
             target/release/bundle/deb/*.deb
           retention-days: 14
+
+      # (last, so that the files above are there either way)
+      - name: A disk that fills up during a download (8 MB memory disk)
+        run: |
+          sudo mkdir -p /mnt/small && sudo mount -t tmpfs -o size=8m,mode=1777 tmpfs /mnt/small
+          ZIRTOLA_SMALL_DISK=/mnt/small cargo test -p zirtola-core --locked --test stuck a_disk_that_fills_up -- --nocapture | tee target/small-disk.txt
+          grep -q '1 passed' target/small-disk.txt
